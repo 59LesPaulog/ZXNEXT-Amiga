@@ -5,3 +5,4 @@ vivado/build/
 vivado/.Xil/
 *.jou
 *.log
+tools/lint/stat.txt
