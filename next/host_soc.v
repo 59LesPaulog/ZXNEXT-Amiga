@@ -1,0 +1,267 @@
+// AmigaNext control processor.
+//
+// On MiSTer an ARM Linux program (Main_MiSTer) loads the Kickstart, feeds
+// floppy tracks, sends configuration, drives the OSD and turns USB/PS2
+// input into Amiga key codes.  The Next has no such processor, so this
+// small PicoRV32 system (firmware in fw/) does the same jobs and talks to
+// the Minimig core over the same 16-bit host port the ARM uses.
+//
+// Memory map
+//   0x0000_0000  64 KB block RAM (code, data, stack), loaded from fw.hex
+//   0x1000_0000  peripherals (32-bit registers, see below)
+//
+// GPL-3.0
+
+module host_soc #(
+	parameter FW_HEX = "fw.hex"
+)(
+	input             clk,          // clk_sys
+	input             reset,
+
+	// Minimig host port
+	output reg        io_uio = 0,
+	output reg        io_fpga = 0,
+	output reg        io_osd = 0,
+	output reg        io_strobe = 0,
+	output reg [15:0] io_din = 0,
+	input      [15:0] io_dout,
+	input             io_wait,
+
+	// Minimig keyboard / mouse
+	output reg  [7:0] kbd_mouse_data = 0,
+	output reg  [1:0] kbd_mouse_type = 0,
+	output reg        kbd_mouse_level = 0,
+	output reg  [2:0] mouse_buttons = 0,
+
+	// SD card (SPI)
+	output reg        sd_cs_n = 1,
+	output reg        sd_sclk = 0,
+	output reg        sd_mosi = 1,
+	input             sd_miso,
+
+	// PS/2 (two channels: 0 keyboard, 1 mouse), open drain
+	input       [1:0] ps2_clk_in,
+	input       [1:0] ps2_dat_in,
+	output reg  [1:0] ps2_clk_low = 0,
+	output reg  [1:0] ps2_dat_low = 0,
+
+	// Next membrane keyboard, joysticks, buttons
+	input      [55:0] keyb_matrix,
+	input       [5:0] joy_l,
+	input       [5:0] joy_r,
+	input       [2:0] buttons,      // {reset, multiface, divmmc}, 1 = pressed
+
+	// misc
+	output reg        uart_tx = 1,
+	input             fdd_led,
+	output reg  [7:0] misc = 0       // [0] scanlines, [1] VGA 50 Hz only, ...
+);
+
+// ---------------------------------------------------------------- CPU
+wire        mem_valid, mem_instr;
+reg         mem_ready;
+wire [31:0] mem_addr, mem_wdata;
+wire  [3:0] mem_wstrb;
+reg  [31:0] mem_rdata;
+
+picorv32 #(
+	.ENABLE_COUNTERS   (1),
+	.ENABLE_COUNTERS64 (0),
+	.ENABLE_REGS_16_31 (1),
+	.ENABLE_REGS_DUALPORT(1),
+	.BARREL_SHIFTER    (1),
+	.ENABLE_MUL        (1),
+	.ENABLE_DIV        (1),
+	.CATCH_MISALIGN    (0),
+	.CATCH_ILLINSN     (0),
+	.PROGADDR_RESET    (32'h0000_0000),
+	.STACKADDR         (32'h0001_0000)
+) cpu (
+	.clk       (clk),
+	.resetn    (~reset),
+	.trap      (),
+	.mem_valid (mem_valid),
+	.mem_instr (mem_instr),
+	.mem_ready (mem_ready),
+	.mem_addr  (mem_addr),
+	.mem_wdata (mem_wdata),
+	.mem_wstrb (mem_wstrb),
+	.mem_rdata (mem_rdata),
+	.mem_la_read(), .mem_la_write(), .mem_la_addr(), .mem_la_wdata(), .mem_la_wstrb(),
+	.pcpi_valid(), .pcpi_insn(), .pcpi_rs1(), .pcpi_rs2(),
+	.pcpi_wr(1'b0), .pcpi_rd(32'd0), .pcpi_wait(1'b0), .pcpi_ready(1'b0),
+	.irq(32'd0), .eoi(),
+	.trace_valid(), .trace_data()
+);
+
+// ---------------------------------------------------------------- RAM
+(* ram_style = "block" *) reg [31:0] ram [0:16383];
+initial $readmemh(FW_HEX, ram);
+
+wire        sel_ram = (mem_addr[31:28] == 4'h0);
+wire        sel_io  = (mem_addr[31:28] == 4'h1);
+reg  [31:0] ram_q;
+reg         ram_ack = 0;
+
+always @(posedge clk) begin
+	ram_ack <= 0;
+	if (mem_valid & sel_ram & ~ram_ack & ~mem_ready) begin
+		if (mem_wstrb[0]) ram[mem_addr[15:2]][ 7: 0] <= mem_wdata[ 7: 0];
+		if (mem_wstrb[1]) ram[mem_addr[15:2]][15: 8] <= mem_wdata[15: 8];
+		if (mem_wstrb[2]) ram[mem_addr[15:2]][23:16] <= mem_wdata[23:16];
+		if (mem_wstrb[3]) ram[mem_addr[15:2]][31:24] <= mem_wdata[31:24];
+		ram_ack <= 1;
+	end
+	ram_q <= ram[mem_addr[15:2]];
+end
+
+// ---------------------------------------------------------------- PS/2
+wire [7:0] ps2_byte [0:1];
+wire [1:0] ps2_stb;
+
+ps2_rx ps2k (.clk(clk), .ps2_clk(ps2_clk_in[0]), .ps2_dat(ps2_dat_in[0]), .data(ps2_byte[0]), .strobe(ps2_stb[0]));
+ps2_rx ps2m (.clk(clk), .ps2_clk(ps2_clk_in[1]), .ps2_dat(ps2_dat_in[1]), .data(ps2_byte[1]), .strobe(ps2_stb[1]));
+
+reg [7:0] fifo [0:1][0:15];
+reg [3:0] fifo_wp [0:1];
+reg [3:0] fifo_rp [0:1];
+initial begin fifo_wp[0] = 0; fifo_wp[1] = 0; fifo_rp[0] = 0; fifo_rp[1] = 0; end
+
+// ---------------------------------------------------------------- timers
+reg [31:0] ms = 0;
+reg [14:0] ms_div = 0;
+always @(posedge clk) begin
+	if (ms_div == 15'd28374) begin ms_div <= 0; ms <= ms + 1'd1; end
+	else ms_div <= ms_div + 1'd1;
+end
+
+// ---------------------------------------------------------------- SPI
+reg  [7:0] spi_div = 8'd35;        // 28.375 / (2*(35+1)) ~ 394 kHz
+reg  [7:0] spi_cnt = 0;
+reg  [7:0] spi_sr = 0;
+reg  [3:0] spi_bits = 0;
+reg        spi_busy = 0;
+
+// ---------------------------------------------------------------- UART (115200 8N1)
+reg  [9:0] uart_sr = 10'h3FF;
+reg  [3:0] uart_n = 0;
+reg  [7:0] uart_div = 0;           // 28.375 MHz / 246 = 115346 baud
+wire       uart_busy = (uart_n != 0);
+
+// ---------------------------------------------------------------- host port
+reg  [2:0] hst = 0;
+reg [15:0] host_rdata = 0;
+
+// ---------------------------------------------------------------- bus
+wire [5:0] reg_a = mem_addr[7:2];
+reg        io_ack = 0;
+reg [31:0] mem_rdata_io = 0;
+
+integer ch;
+
+always @(posedge clk) begin
+	io_ack    <= 0;
+	io_strobe <= 0;
+
+	// PS/2 receive into FIFOs
+	for (ch = 0; ch < 2; ch = ch + 1)
+		if (ps2_stb[ch] && (fifo_wp[ch] + 4'd1) != fifo_rp[ch]) begin
+			fifo[ch][fifo_wp[ch]] <= ps2_byte[ch];
+			fifo_wp[ch] <= fifo_wp[ch] + 4'd1;
+		end
+
+	// SPI engine (mode 0)
+	if (spi_busy) begin
+		if (spi_cnt == spi_div) begin
+			spi_cnt <= 0;
+			if (!sd_sclk) begin
+				sd_sclk <= 1;
+				spi_sr  <= {spi_sr[6:0], sd_miso};
+			end
+			else begin
+				sd_sclk <= 0;
+				if (spi_bits == 4'd7) spi_busy <= 0;
+				else begin
+					spi_bits <= spi_bits + 4'd1;
+					sd_mosi  <= spi_sr[7];
+				end
+			end
+		end
+		else spi_cnt <= spi_cnt + 8'd1;
+	end
+
+	// UART
+	if (uart_busy) begin
+		if (uart_div == 8'd245) begin
+			uart_div <= 0;
+			uart_tx  <= uart_sr[0];
+			uart_sr  <= {1'b1, uart_sr[9:1]};
+			uart_n   <= uart_n - 4'd1;
+		end
+		else uart_div <= uart_div + 8'd1;
+	end
+
+	// host port word transfer: strobe, wait for the core, latch its reply
+	case (hst)
+		1: hst <= 2;
+		2: hst <= 3;
+		3: if (~io_wait) begin host_rdata <= io_dout; hst <= 4; end
+		4: begin hst <= 0; io_ack <= 1; end
+		default: ;
+	endcase
+
+	if (mem_valid & sel_io & ~io_ack & ~mem_ready & (hst == 0)) begin
+		if (|mem_wstrb) begin
+			case (reg_a)
+				6'h00: {io_osd, io_fpga, io_uio} <= mem_wdata[2:0];
+				6'h01: begin io_din <= mem_wdata[15:0]; io_strobe <= 1; hst <= 1; end
+				6'h02: if (!spi_busy) begin
+				           spi_sr <= mem_wdata[7:0]; sd_mosi <= mem_wdata[7];
+				           spi_bits <= 0; spi_cnt <= 0; spi_busy <= 1;
+				       end
+				6'h03: begin sd_cs_n <= mem_wdata[0]; spi_div <= mem_wdata[15:8]; end
+				6'h08: begin
+				           kbd_mouse_data  <= mem_wdata[7:0];
+				           kbd_mouse_type  <= mem_wdata[9:8];
+				           kbd_mouse_level <= ~kbd_mouse_level;
+				       end
+				6'h09: mouse_buttons <= mem_wdata[2:0];
+				6'h0A: {ps2_dat_low, ps2_clk_low} <= mem_wdata[3:0];
+				6'h0B: if (!uart_busy) begin uart_sr <= {1'b1, mem_wdata[7:0], 1'b0}; uart_n <= 4'd10; uart_div <= 0; end
+				6'h0C: misc <= mem_wdata[7:0];
+				default: ;
+			endcase
+			// host data writes ack when the transfer finishes; SPI writes ack at once
+			if (reg_a != 6'h01) io_ack <= 1;
+		end
+		else begin
+			case (reg_a)
+				6'h01: mem_rdata_io <= {16'd0, host_rdata};
+				6'h02: mem_rdata_io <= {23'd0, spi_busy, spi_sr};
+				6'h04: begin
+				           mem_rdata_io <= (fifo_rp[0] != fifo_wp[0]) ? {23'd0, 1'b1, fifo[0][fifo_rp[0]]} : 32'd0;
+				           if (fifo_rp[0] != fifo_wp[0]) fifo_rp[0] <= fifo_rp[0] + 4'd1;
+				       end
+				6'h05: begin
+				           mem_rdata_io <= (fifo_rp[1] != fifo_wp[1]) ? {23'd0, 1'b1, fifo[1][fifo_rp[1]]} : 32'd0;
+				           if (fifo_rp[1] != fifo_wp[1]) fifo_rp[1] <= fifo_rp[1] + 4'd1;
+				       end
+				6'h06: mem_rdata_io <= keyb_matrix[31:0];
+				6'h07: mem_rdata_io <= {8'd0, keyb_matrix[55:32]};
+				6'h0A: mem_rdata_io <= {28'd0, ps2_dat_in, ps2_clk_in};
+				6'h0B: mem_rdata_io <= {31'd0, uart_busy};
+				6'h0D: mem_rdata_io <= {12'd0, fdd_led, buttons, 4'd0, joy_r, 2'd0, joy_l};
+				6'h0E: mem_rdata_io <= ms;
+				default: mem_rdata_io <= 32'd0;
+			endcase
+			io_ack <= 1;
+		end
+	end
+end
+
+always @(*) begin
+	mem_ready = ram_ack | io_ack;
+	mem_rdata = sel_ram ? ram_q : mem_rdata_io;
+end
+
+endmodule

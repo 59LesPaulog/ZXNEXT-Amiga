@@ -1,0 +1,119 @@
+// AmigaNext: SD card over SPI, plus the FatFs disk I/O glue
+#include "hw.h"
+#include "lib.h"
+#include "fatfs/ff.h"
+#include "fatfs/diskio.h"
+
+static int sd_hc;        // 1 = SDHC/SDXC (block addressing)
+static int sd_ok;
+static uint32_t spi_ctrl_div = 35;
+
+static inline uint8_t xfer(uint8_t b)
+{
+	while (SPI_DATA & 0x100) ;
+	SPI_DATA = b;
+	while (SPI_DATA & 0x100) ;
+	return (uint8_t)SPI_DATA;
+}
+
+static void cs(int sel) { SPI_CTRL = (spi_ctrl_div << 8) | (sel ? 0 : 1); }
+
+static uint8_t cmd(uint8_t c, uint32_t arg)
+{
+	uint8_t crc = (c == 0) ? 0x95 : (c == 8) ? 0x87 : 0x01, r;
+	xfer(0xFF);
+	xfer(0x40 | c);
+	xfer(arg >> 24); xfer(arg >> 16); xfer(arg >> 8); xfer(arg);
+	xfer(crc);
+	for (int i = 0; i < 10; i++) if (!((r = xfer(0xFF)) & 0x80)) return r;
+	return 0xFF;
+}
+
+static uint8_t acmd(uint8_t c, uint32_t arg) { cmd(55, 0); return cmd(c, arg); }
+
+int sd_init(void)
+{
+	sd_ok = 0;
+	spi_ctrl_div = 35;                 // ~400 kHz
+	cs(0);
+	for (int i = 0; i < 12; i++) xfer(0xFF);
+	cs(1);
+	uint8_t r = 0xFF;
+	for (int i = 0; i < 20 && r != 1; i++) r = cmd(0, 0);
+	if (r != 1) { cs(0); return 0; }
+
+	int v2 = 0;
+	if (cmd(8, 0x1AA) == 1) {
+		uint8_t b[4]; for (int i = 0; i < 4; i++) b[i] = xfer(0xFF);
+		v2 = (b[2] == 1 && b[3] == 0xAA);
+	}
+	uint32_t t = millis();
+	do { r = acmd(41, v2 ? 0x40000000 : 0); } while (r != 0 && millis() - t < 1000);
+	if (r != 0) { cs(0); return 0; }
+
+	sd_hc = 0;
+	if (v2 && cmd(58, 0) == 0) {
+		uint8_t ocr = xfer(0xFF); xfer(0xFF); xfer(0xFF); xfer(0xFF);
+		sd_hc = (ocr & 0x40) != 0;
+	}
+	if (!sd_hc) cmd(16, 512);
+	cs(0);
+	spi_ctrl_div = 0;                  // 28.375 / 2 = 14 MHz
+	sd_ok = 1;
+	return 1;
+}
+
+static int wait_token(void)
+{
+	uint32_t t = millis(); uint8_t r;
+	do { r = xfer(0xFF); } while (r == 0xFF && millis() - t < 200);
+	return r == 0xFE;
+}
+
+int sd_read(uint32_t lba, uint8_t *buf)
+{
+	cs(1);
+	if (cmd(17, sd_hc ? lba : lba << 9) != 0 || !wait_token()) { cs(0); return 0; }
+	for (int i = 0; i < 512; i++) buf[i] = xfer(0xFF);
+	xfer(0xFF); xfer(0xFF);           // CRC
+	cs(0);
+	return 1;
+}
+
+int sd_write(uint32_t lba, const uint8_t *buf)
+{
+	cs(1);
+	if (cmd(24, sd_hc ? lba : lba << 9) != 0) { cs(0); return 0; }
+	xfer(0xFF); xfer(0xFE);
+	for (int i = 0; i < 512; i++) xfer(buf[i]);
+	xfer(0xFF); xfer(0xFF);
+	int ok = (xfer(0xFF) & 0x1F) == 0x05;
+	uint32_t t = millis();
+	while (xfer(0xFF) == 0 && millis() - t < 500) ;
+	cs(0);
+	return ok;
+}
+
+// ------------------------------------------------------------ FatFs glue
+DSTATUS disk_status(BYTE pdrv)     { (void)pdrv; return sd_ok ? 0 : STA_NOINIT; }
+DSTATUS disk_initialize(BYTE pdrv) { (void)pdrv; return sd_init() ? 0 : STA_NOINIT; }
+
+DRESULT disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count)
+{
+	(void)pdrv;
+	for (; count; count--, sector++, buff += 512) if (!sd_read(sector, buff)) return RES_ERROR;
+	return RES_OK;
+}
+
+DRESULT disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count)
+{
+	(void)pdrv;
+	for (; count; count--, sector++, buff += 512) if (!sd_write(sector, buff)) return RES_ERROR;
+	return RES_OK;
+}
+
+DRESULT disk_ioctl(BYTE pdrv, BYTE cmd_, void *buff)
+{
+	(void)pdrv; (void)buff;
+	return cmd_ == CTRL_SYNC ? RES_OK : RES_PARERR;
+}

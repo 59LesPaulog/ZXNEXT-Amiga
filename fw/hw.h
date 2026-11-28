@@ -1,0 +1,36 @@
+// AmigaNext control processor: hardware registers (see next/host_soc.v)
+#ifndef HW_H
+#define HW_H
+
+#include <stdint.h>
+
+#define REG(n) (*(volatile uint32_t *)(0x10000000u + ((n) << 2)))
+
+#define HOST_CTRL   REG(0x00)   // bit0 UIO, bit1 FPGA (floppy), bit2 OSD
+#define HOST_DATA   REG(0x01)   // write: send 16-bit word, read: reply
+#define SPI_DATA    REG(0x02)   // write: send byte; read: [8] busy, [7:0] rx
+#define SPI_CTRL    REG(0x03)   // [0] SD CS (1 = deselect), [15:8] divider
+#define PS2_KBD     REG(0x04)   // read: [8] valid, [7:0] byte (pops)
+#define PS2_MOUSE   REG(0x05)
+#define KEYB_LO     REG(0x06)   // Next membrane matrix bits 0..31
+#define KEYB_HI     REG(0x07)   // bits 32..55
+#define AMIGA_KBD   REG(0x08)   // [9:8] type (0 mouse x, 1 mouse y, 2 key, 3 osd key), [7:0] data
+#define AMIGA_MBTN  REG(0x09)   // mouse buttons
+#define PS2_LINES   REG(0x0A)   // write [3:2] data low, [1:0] clk low; read [3:2] data, [1:0] clk
+#define UART        REG(0x0B)   // write byte / read [0] busy
+#define MISC        REG(0x0C)   // [1] 15 kHz RGB on VGA, [7] reboot to Next
+#define INPUTS      REG(0x0D)   // [5:0] joy L, [13:8] joy R, [18:16] buttons, [19] fdd led
+#define MS_TIMER    REG(0x0E)   // milliseconds since power-on
+
+#define HOST_UIO  1
+#define HOST_FPGA 2
+#define HOST_OSD  4
+
+#define BTN_DRIVE  (1u << 16)   // "Drive" / DivMMC button
+#define BTN_NMI    (1u << 17)   // NMI / Multiface button
+#define BTN_RESET  (1u << 18)
+
+static inline uint32_t millis(void) { return MS_TIMER; }
+void delay_ms(uint32_t ms);
+
+#endif

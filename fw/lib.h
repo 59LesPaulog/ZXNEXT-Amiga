@@ -1,0 +1,26 @@
+#ifndef LIB_H
+#define LIB_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+void *memcpy(void *d, const void *s, size_t n);
+void *memmove(void *d, const void *s, size_t n);
+void *memset(void *d, int c, size_t n);
+int   memcmp(const void *a, const void *b, size_t n);
+size_t strlen(const char *s);
+char *strchr(const char *s, int c);
+char *strrchr(const char *s, int c);
+int   strcmp(const char *a, const char *b);
+int   strcasecmp(const char *a, const char *b);
+char *strcpy(char *d, const char *s);
+void  strlcpy_(char *d, const char *s, size_t n);
+void  strlcat_(char *d, const char *s, size_t n);
+
+static inline int tolower(int c) { return (c >= 'A' && c <= 'Z') ? c + 32 : c; }
+static inline int toupper(int c) { return (c >= 'a' && c <= 'z') ? c - 32 : c; }
+
+void printf_(const char *fmt, ...);
+void snprintf_(char *dst, size_t n, const char *fmt, ...);
+
+#endif

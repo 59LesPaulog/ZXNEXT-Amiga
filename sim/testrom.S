@@ -1,0 +1,140 @@
+// AmigaNext simulation test ROM (512 KB, mapped at $F80000)
+// Checks the 68000, the CIA overlay switch, chip/slow RAM through the
+// SRAM controller and a DF0 track read via disk DMA + firmware MFM, then shows the result as the background colour:
+//   green = all passed, red = chip RAM, blue = slow RAM, orange = floppy
+// Results for the testbench: $100 = $600D (RAM ok), $104 = $0F0F (floppy ok).
+// (Written for LLVM's M68k assembler, which accepts a limited syntax.)
+
+	.text
+	.long	0x00080000              // initial SSP
+	.long	0x00F80008              // initial PC
+start:
+	lea	0xdff000, %a5
+	move.w	#0x7fff, 0x9a(%a5)      // INTENA off
+	move.w	#0x7fff, 0x96(%a5)      // DMACON off
+	lea	0xbfe001, %a1
+	move.b	#3, 0x200(%a1)          // CIA-A DDRA ($bfe201): OVL, LED outputs
+	move.b	#2, (%a1)               // PRA: OVL off (chip RAM at 0), LED off
+	move.w	#0x0444, 0x180(%a5)     // grey while testing
+
+	// chip RAM pattern at $1000..$10ff
+	lea	0x1000, %a0
+	move.l	#0x12345678, %d0
+	move.l	#64, %d1
+fill:	move.l	%d0, (%a0)+
+	rol.l	#3, %d0
+	sub.l	#1, %d1
+	bne	fill
+
+	// second 512 KB block and an odd byte write
+	lea	0x80000, %a2
+	move.l	#0xCAFEF00D, %d4
+	move.l	%d4, (%a2)
+	move.b	#0x5A, %d3
+	move.b	%d3, 5(%a2)
+
+	lea	0x1000, %a0
+	move.l	#0x12345678, %d0
+	move.l	#64, %d1
+check:	move.l	(%a0)+, %d2
+	cmp.l	%d2, %d0
+	bne	chipfail
+	rol.l	#3, %d0
+	sub.l	#1, %d1
+	bne	check
+	move.l	(%a2), %d2
+	cmp.l	%d2, %d4
+	bne	chipfail
+	move.b	5(%a2), %d2
+	cmp.b	%d3, %d2
+	bne	chipfail
+
+	// slow RAM at $C00000
+	lea	0xC00000, %a3
+	lea	0xC7FFFC, %a4
+	move.l	#0xA5A55A5A, %d5
+	move.l	#0x0BADBEEF, %d6
+	move.l	%d5, (%a3)
+	move.l	%d6, (%a4)
+	move.l	(%a3), %d2
+	cmp.l	%d2, %d5
+	bne	slowfail
+	move.l	(%a4), %d2
+	cmp.l	%d2, %d6
+	bne	slowfail
+	move.l	(%a2), %d2              // chip RAM must not alias slow RAM
+	cmp.l	%d2, %d4
+	bne	slowfail
+
+	// ---- floppy: read DF0 track 0 with disk DMA, decode sector 0
+	lea	0x100, %a6
+	move.w	#0x600D, (%a6)          // RAM tests passed
+	move.w	#0x0ff0, 0x180(%a5)     // yellow while reading the floppy
+	lea	0xbfd100, %a1           // CIA-B PRB
+	move.b	#0xff, 0x200(%a1)       // DDRB all outputs
+	move.b	#0xff, (%a1)            // deselect all, motor off
+	move.b	#0x7f, (%a1)            // MTR low
+	move.b	#0x77, (%a1)            // SEL0 low: DF0 motor on, side 0
+	move.l	#20000, %d1
+dly:	sub.l	#1, %d1
+	bne	dly
+	lea	0x10000, %a0
+	move.l	%a0, 0x20(%a5)          // DSKPT
+	move.w	#0x7f00, 0x9e(%a5)      // ADKCON clear
+	move.w	#0x9500, 0x9e(%a5)      // MFMPREC, WORDSYNC, FAST
+	move.w	#0x4489, 0x7e(%a5)      // DSKSYNC
+	move.w	#0x8210, 0x96(%a5)      // DMACON: DMAEN, DSKEN
+	move.w	#0x0002, 0x9c(%a5)      // clear DSKBLK
+	move.w	#0x0000, 0x24(%a5)      // DSKLEN off
+	move.w	#0x9900, 0x24(%a5)      // DMA on, 0x1900 words
+	move.w	#0x9900, 0x24(%a5)
+dwait:	move.w	0x1e(%a5), %d0          // INTREQR
+	btst	#1, %d0
+	beq	dwait
+	move.w	#0x4489, %d1
+skip:	move.w	(%a0)+, %d0             // skip sync words
+	cmp.w	%d1, %d0
+	beq	skip
+	suba.l	#2, %a0
+	move.l	#0x55555555, %d6
+	move.l	(%a0), %d2              // sector info: odd | even
+	and.l	%d6, %d2
+	lsl.l	#1, %d2
+	move.l	4(%a0), %d3
+	and.l	%d6, %d3
+	or.l	%d3, %d2
+	move.l	%d2, 8(%a6)             // $108: decoded info
+	move.l	#0xFF00000B, %d4        // format $FF, track 0, sector 0, 11 to gap
+	cmp.l	%d2, %d4
+	bne	flopfail
+	move.l	60(%a0), %d2            // data long 1 (byte offset 4)
+	and.l	%d6, %d2
+	lsl.l	#1, %d2
+	move.l	572(%a0), %d3
+	and.l	%d6, %d3
+	or.l	%d3, %d2
+	move.l	%d2, 12(%a6)            // $10C: decoded data
+	move.l	#4, %d4                 // ADF pattern: (track<<24)|(sector<<16)|offset
+	cmp.l	%d2, %d4
+	bne	flopfail
+	move.w	#0x00f0, 0x180(%a5)     // green: everything passed
+	move.w	#0x0F0F, 4(%a6)         // $104: floppy passed
+	bra	done
+flopfail:
+	move.w	#0x0f80, 0x180(%a5)     // orange
+	move.w	#0xBAD3, 4(%a6)
+	bra	done
+chipfail:
+	lea	0x100, %a6
+	move.w	#0x0f00, 0x180(%a5)     // red
+	move.w	#0xBAD1, (%a6)
+	bra	done
+slowfail:
+	lea	0x100, %a6
+	move.w	#0x000f, 0x180(%a5)     // blue
+	move.w	#0xBAD2, (%a6)
+done:
+	move.w	#0, %d7
+loop:	add.w	#1, %d7
+	move.w	%d7, 2(%a6)             // heartbeat at $102
+	bra	loop

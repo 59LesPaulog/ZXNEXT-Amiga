@@ -1,0 +1,393 @@
+// AmigaNext core: everything except board clocks, HDMI serialisers and pins.
+// Instantiated by amiganext_top (hardware) and sim/tb (Verilator).
+//
+// GPL-3.0
+
+module amiganext_core
+(
+	input         clk_sys,      // 28.375 MHz
+	input         clk_114,      // 4 x clk_sys, same MMCM
+	input         reset,
+
+	// SRAM (tristate handled by the board top)
+	output [19:0] sram_a,
+	output [15:0] sram_dout,
+	output        sram_dout_en,
+	input  [15:0] sram_din,
+	output        sram_ce_n,
+	output        sram_oe_n,
+	output        sram_we_n,
+	output        sram_ub_n,
+	output        sram_lb_n,
+
+	// SD card
+	output        sd_cs_n,
+	output        sd_sclk,
+	output        sd_mosi,
+	input         sd_miso,
+
+	// PS/2 open drain: {mouse, keyboard}
+	input   [1:0] ps2_clk_in,
+	input   [1:0] ps2_dat_in,
+	output  [1:0] ps2_clk_low,
+	output  [1:0] ps2_dat_low,
+
+	// membrane keyboard, joysticks, buttons {reset, nmi, drive}
+	output  [7:0] keyb_row_n,
+	input   [6:0] keyb_col_n,
+	input   [5:0] joy_pins,     // {p9, p6, p4, p3, p2, p1}, active low
+	output        joy_sel,
+	input   [2:0] buttons_n,
+	output        uart_tx,
+
+	// video: 31 kHz with OSD (for HDMI) and the VGA pins
+	output [23:0] osd_rgb,
+	output        osd_de,
+	output        osd_hs,
+	output        osd_vs,
+	output reg [2:0] vga_r,
+	output reg [2:0] vga_g,
+	output reg [2:0] vga_b,
+	output reg    vga_hs,
+	output reg    vga_vs,
+
+	// audio
+	output        audio_l,
+	output        audio_r,
+
+	output  [7:0] misc
+);
+
+// ------------------------------------------------------------------ Amiga clock enables
+wire       clk7_en, clk7n_en, c1, c3, cck;
+wire [9:0] eclk;
+
+amiga_clk amiga_clk
+(
+	.clk_28  (clk_sys),
+	.clk7_en (clk7_en),
+	.clk7n_en(clk7n_en),
+	.c1      (c1),
+	.c3      (c3),
+	.cck     (cck),
+	.eclk    (eclk),
+	.reset_n (~reset)
+);
+
+// ------------------------------------------------------------------ CPU
+wire [23:1] cpu_addr;
+wire [15:0] cpu_dout, chip_dout;
+wire        cpu_as_n, cpu_uds_n, cpu_lds_n, cpu_rw;
+wire        chip_dtack_n;
+wire  [2:0] chip_ipl_n;
+wire        cpu_rst_n;          // from minimig
+wire        cpu_reset_out_n;    // RESET instruction
+
+cpu68k cpu
+(
+	.clk        (clk_sys),
+	.reset      (~cpu_rst_n),
+	.c1         (c1),
+	.addr       (cpu_addr),
+	.dout       (cpu_dout),
+	.din        (chip_dout),
+	.as_n       (cpu_as_n),
+	.uds_n      (cpu_uds_n),
+	.lds_n      (cpu_lds_n),
+	.rw         (cpu_rw),
+	.dtack_n    (chip_dtack_n),
+	.ipl_n      (chip_ipl_n),
+	.reset_out_n(cpu_reset_out_n)
+);
+
+// ------------------------------------------------------------------ host port
+wire        io_uio, io_fpga, io_osd, io_strobe, io_wait;
+wire [15:0] io_din, io_dout;
+wire  [7:0] kbd_mouse_data;
+wire  [1:0] kbd_mouse_type;
+wire        kbd_mouse_level;
+wire  [2:0] mouse_buttons;
+
+// ------------------------------------------------------------------ Minimig
+wire [15:0] ram_data, ramdata_in;
+wire [23:1] ram_address;
+wire        _ram_bhe, _ram_ble, _ram_we, _ram_oe;
+wire        hs_n, vs_n, hblank, vblank;
+wire  [7:0] red, green, blue;
+wire [14:0] ldata, rdata;
+wire        fdd_led;
+wire  [5:0] joy_l, joy_r;
+
+minimig minimig
+(
+	// CPU
+	.cpu_address  (cpu_addr),
+	.cpu_data     (chip_dout),
+	.cpudata_in   (cpu_dout),
+	._cpu_ipl     (chip_ipl_n),
+	._cpu_as      (cpu_as_n),
+	._cpu_uds     (cpu_uds_n),
+	._cpu_lds     (cpu_lds_n),
+	.cpu_r_w      (cpu_rw),
+	._cpu_dtack   (chip_dtack_n),
+	._cpu_reset   (cpu_rst_n),
+	._cpu_reset_in(cpu_reset_out_n),
+	.nmi_addr     (32'd0),
+	.ovr          (),
+
+	// chip RAM
+	.ram_data     (ram_data),
+	.ramdata_in   (ramdata_in),
+	.ram_address  (ram_address),
+	._ram_bhe     (_ram_bhe),
+	._ram_ble     (_ram_ble),
+	._ram_we      (_ram_we),
+	._ram_oe      (_ram_oe),
+	.chip48       (48'd0),
+
+	// system
+	.rst_ext      (reset),
+	.rst_out      (),
+	.clk          (clk_sys),
+	.clk7_en      (clk7_en),
+	.clk7n_en     (clk7n_en),
+	.c1           (c1),
+	.c3           (c3),
+	.cck          (cck),
+	.eclk         (eclk),
+
+	// serial port (unused)
+	.rxd          (1'b1),
+	.txd          (),
+	.cts          (1'b1),
+	.rts          (),
+	.dtr          (),
+	.dsr          (1'b1),
+	.cd           (1'b1),
+	.ri           (1'b1),
+
+	// input: Next left port -> Amiga joystick port, right -> mouse port
+	._joy1        (~{10'd0, joy_r}),
+	._joy2        (~{10'd0, joy_l}),
+	._joy3        (16'hFFFF),
+	._joy4        (16'hFFFF),
+	.joya1        (16'd0),
+	.joya2        (16'd0),
+	.mouse_btn    (mouse_buttons),
+	.kms_level    (kbd_mouse_level),
+	.kbd_mouse_type(kbd_mouse_type),
+	.kbd_mouse_data(kbd_mouse_data),
+	.pwr_led      (),
+	.fdd_led      (fdd_led),
+	.hdd_led      (),
+	.rtc          (65'd0),
+
+	// host
+	.IO_UIO       (io_uio),
+	.IO_FPGA      (io_fpga),
+	.IO_STROBE    (io_strobe),
+	.IO_WAIT      (io_wait),
+	.IO_DIN       (io_din),
+	.IO_DOUT      (io_dout),
+
+	// video
+	._hsync       (hs_n),
+	._vsync       (vs_n),
+	._csync       (),
+	.field1       (),
+	.lace         (),
+	.hblank       (hblank),
+	.vblank       (vblank),
+	.red          (red),
+	.green        (green),
+	.blue         (blue),
+	.ar           (),
+	.scanline     (),
+	.ce_pix       (),
+	.res          (),
+
+	// audio
+	.ldata        (ldata),
+	.rdata        (rdata),
+	.ldata_okk    (),
+	.rdata_okk    (),
+	.aud_mix      (),
+
+	// no Toccata
+	.toccata_ena  (1'b0),
+	.toccata_base (8'd0),
+	.toccata_aud_left (),
+	.toccata_aud_right(),
+
+	// config outputs (68000 only here)
+	.cpucfg       (),
+	.cachecfg     (),
+	.memcfg       (),
+	.bootrom      (),
+
+	// IDE (not wired up yet)
+	.ide_ena      (),
+	.ide_fast     (),
+	.ide_ext_irq  (1'b0),
+	.ide_req      (),
+	.ide_address  (5'd0),
+	.ide_write    (1'b0),
+	.ide_writedata(16'd0),
+	.ide_read     (1'b0),
+	.ide_readdata ()
+);
+
+// ------------------------------------------------------------------ SRAM
+wire [15:0] sram_rdata;
+
+sram_ctrl sram
+(
+	.clk        (clk_114),
+	.c1         (c1),
+	.chip_addr  (ram_address[22:1]),
+	.chip_u_n   (_ram_bhe),
+	.chip_l_n   (_ram_ble),
+	.chip_we_n  (_ram_we),
+	.chip_oe_n  (_ram_oe),
+	.chip_wdata (ram_data),
+	.chip_rdata (sram_rdata),
+	.sram_a     (sram_a),
+	.sram_dout  (sram_dout),
+	.sram_dout_en(sram_dout_en),
+	.sram_din   (sram_din),
+	.sram_ce_n  (sram_ce_n),
+	.sram_oe_n  (sram_oe_n),
+	.sram_we_n  (sram_we_n),
+	.sram_ub_n  (sram_ub_n),
+	.sram_lb_n  (sram_lb_n)
+);
+
+// bring read data back into clk_sys (same MMCM, 4:1 related, data held
+// stable from SRAM state 5 to the next state 5)
+reg [15:0] sram_rdata_s;
+always @(posedge clk_sys) sram_rdata_s <= sram_rdata;
+assign ramdata_in = sram_rdata_s;
+
+// ------------------------------------------------------------------ inputs
+wire [55:0] keyb_matrix;
+
+next_keyb keyb
+(
+	.clk   (clk_sys),
+	.row_n (keyb_row_n),
+	.col_n (keyb_col_n),
+	.matrix(keyb_matrix)
+);
+
+next_joystick joy
+(
+	.clk  (clk_sys),
+	.p1(joy_pins[0]), .p2(joy_pins[1]), .p3(joy_pins[2]), .p4(joy_pins[3]), .p6(joy_pins[4]), .p9(joy_pins[5]),
+	.sel  (joy_sel),
+	.joy_l(joy_l),
+	.joy_r(joy_r)
+);
+
+
+reg [2:0] btn_s1, btn_s2;
+always @(posedge clk_sys) begin
+	btn_s1 <= ~buttons_n;
+	btn_s2 <= btn_s1;
+end
+
+// ------------------------------------------------------------------ control CPU
+
+host_soc #(.FW_HEX("fw.hex")) soc
+(
+	.clk            (clk_sys),
+	.reset          (reset),
+	.io_uio         (io_uio),
+	.io_fpga        (io_fpga),
+	.io_osd         (io_osd),
+	.io_strobe      (io_strobe),
+	.io_din         (io_din),
+	.io_dout        (io_dout),
+	.io_wait        (io_wait),
+	.kbd_mouse_data (kbd_mouse_data),
+	.kbd_mouse_type (kbd_mouse_type),
+	.kbd_mouse_level(kbd_mouse_level),
+	.mouse_buttons  (mouse_buttons),
+	.sd_cs_n        (sd_cs_n),
+	.sd_sclk        (sd_sclk),
+	.sd_mosi        (sd_mosi),
+	.sd_miso        (sd_miso),
+	.ps2_clk_in     (ps2_clk_in),
+	.ps2_dat_in     (ps2_dat_in),
+	.ps2_clk_low    (ps2_clk_low),
+	.ps2_dat_low    (ps2_dat_low),
+	.keyb_matrix    (keyb_matrix),
+	.joy_l          (joy_l),
+	.joy_r          (joy_r),
+	.buttons        (btn_s2),
+	.uart_tx        (uart_tx),
+	.fdd_led        (fdd_led),
+	.misc           (misc)
+);
+
+// ------------------------------------------------------------------ video
+wire       ld_hs_n, ld_vs_n, ld_de;
+wire [7:0] ld_r, ld_g, ld_b;
+
+linedoubler ld
+(
+	.clk     (clk_sys),
+	.hs_in_n (hs_n),
+	.vs_in_n (vs_n),
+	.hblank  (hblank),
+	.vblank  (vblank),
+	.r_in    (red),
+	.g_in    (green),
+	.b_in    (blue),
+	.hs_out_n(ld_hs_n),
+	.vs_out_n(ld_vs_n),
+	.de_out  (ld_de),
+	.r_out   (ld_r),
+	.g_out   (ld_g),
+	.b_out   (ld_b)
+);
+
+
+osd osd
+(
+	.clk_sys   (clk_sys),
+	.io_osd    (io_osd),
+	.io_strobe (io_strobe),
+	.io_din    (io_din),
+	.clk_video (clk_sys),
+	.din       ({ld_r, ld_g, ld_b}),
+	.de_in     (ld_de),
+	.vs_in     (~ld_vs_n),
+	.hs_in     (~ld_hs_n),
+	.dout      (osd_rgb),
+	.de_out    (osd_de),
+	.vs_out    (osd_vs),
+	.hs_out    (osd_hs),
+	.osd_status()
+);
+
+
+
+// VGA: 31 kHz with OSD, or misc[1] = 15 kHz RGB (csync on hsync pin) for SCART
+always @(posedge clk_sys) begin
+	if (misc[1]) begin
+		{vga_r, vga_g, vga_b} <= {red[7:5], green[7:5], blue[7:5]};
+		vga_hs <= ~(~hs_n ^ ~vs_n);   // composite sync, active low
+		vga_vs <= 1'b1;
+	end
+	else begin
+		{vga_r, vga_g, vga_b} <= {osd_rgb[23:21], osd_rgb[15:13], osd_rgb[7:5]};
+		vga_hs <= ~osd_hs;
+		vga_vs <= ~osd_vs;
+	end
+end
+
+// ------------------------------------------------------------------ audio
+sigma_delta dac_l (.clk(clk_sys), .din({ldata, 1'b0}), .dout(audio_l));
+sigma_delta dac_r (.clk(clk_sys), .din({rdata, 1'b0}), .dout(audio_r));
+
+endmodule

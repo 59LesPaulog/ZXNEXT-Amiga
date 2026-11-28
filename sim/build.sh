@@ -1,0 +1,50 @@
+#!/bin/bash
+# Build and run the AmigaNext Verilator simulation.
+#   sim/build.sh          build + run (boots firmware, test ROM, floppy read)
+# Needs: verilator (pip install verilator), clang/ld.lld (firmware + test ROM), g++.
+set -e
+cd "$(dirname "$0")"
+ROOT=..
+VR=$(python3 -c "import verilator,os;print(os.path.dirname(verilator.__file__))" 2>/dev/null || true)
+VERILATOR=${VERILATOR:-$( [ -n "$VR" ] && echo "$VR/bin/verilator" || echo verilator )}
+[ -n "$VR" ] && export VERILATOR_ROOT=$VR
+make -s -C $ROOT/fw
+mkdir -p build
+# test ROM + SD image
+clang --target=m68k-unknown-elf -mcpu=68000 -c testrom.S -o build/testrom.o
+llvm-objcopy -O binary build/testrom.o build/testrom.bin
+python3 -c "d=open('build/testrom.bin','rb').read(); open('build/kick.rom','wb').write(d+bytes(512*1024-len(d)))"
+python3 - <<'PY'
+import struct
+d=bytearray()
+for t in range(160):
+  for s in range(11):
+    b=bytearray(512)
+    for i in range(0,512,4): struct.pack_into('>I',b,i,(t<<24)|(s<<16)|i)
+    d+=b
+open('build/test.adf','wb').write(d)
+PY
+printf 'df0=/amiga/test.adf\n' > build/amiganext.cfg
+if [ ! -x build/mkimg ]; then
+  mkdir -p build/hostfat
+  cp $ROOT/fw/fatfs/{ff.c,ff.h,diskio.h,ffunicode.c,ffconf.h} build/hostfat/
+  sed -i 's/^#define FF_USE_MKFS\t\t0/#define FF_USE_MKFS\t\t1/; s/^#define FF_FS_TINY\t\t1/#define FF_FS_TINY\t\t0/' build/hostfat/ffconf.h
+  gcc -O1 -Ibuild/hostfat -o build/mkimg mkimg.c build/hostfat/ff.c build/hostfat/ffunicode.c
+fi
+./build/mkimg build/sd.img 64 /amiga/kick.rom=build/kick.rom /amiga/test.adf=build/test.adf /amiga/amiganext.cfg=build/amiganext.cfg >/dev/null
+cp $ROOT/fw/build/fw.hex build/fw.hex
+cp $ROOT/rtl/fx68k/*.mem build/
+# Verilator cannot mix blocking/non-blocking writes to fields of unpacked
+# structs; packing fx68k's structs changes nothing functionally.
+sed 's/^typedef struct {/typedef struct packed {/' $ROOT/rtl/fx68k/fx68k.sv > build/fx68k.sv
+NEXT="$ROOT/next/amiganext_core.v $ROOT/next/cpu68k.v $ROOT/next/sram_ctrl.v $ROOT/next/linedoubler.v \
+      $ROOT/next/next_io.v $ROOT/next/host_soc.v $ROOT/next/picorv32.v $ROOT/next/osd.v \
+      $ROOT/next/stubs.v $ROOT/next/denise_colortable_ram_mf.v"
+$VERILATOR --cc --exe --build -j 8 -O3 --top-module tb -Mdir build/obj \
+  -Wno-fatal -Wno-lint -Wno-style -Wno-WIDTH -Wno-MULTIDRIVEN -Wno-UNOPTFLAT -Wno-TIMESCALEMOD \
+  -Wno-INITIALDLY -Wno-CASEINCOMPLETE -Wno-SYMRSVDWORD -Wno-PINMISSING -Wno-IMPLICIT \
+  --no-timing --no-assert --x-assign unique --x-initial unique \
+  -I$ROOT/rtl/minimig -I$ROOT/rtl/fx68k \
+  tb.sv $NEXT $ROOT/tools/lint/dpram_lint.sv build/fx68k.sv $ROOT/rtl/fx68k/fx68kAlu.sv $ROOT/rtl/fx68k/uaddrPla.sv \
+  $(ls $ROOT/rtl/minimig/*.v) main.cpp -CFLAGS -O2 -MAKEFLAGS CFG_CXXFLAGS_PCH_I=-include > build/verilator.log 2>&1 || { tail -30 build/verilator.log; exit 1; }
+cd build && ./obj/Vtb sd.img ${1:-2500}
