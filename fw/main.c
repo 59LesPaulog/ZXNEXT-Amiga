@@ -8,9 +8,10 @@
 #include "fdd.h"
 #include "osd.h"
 #include "input.h"
+#include "ide.h"
 #include "fatfs/ff.h"
 
-#define VERSION "AmigaNext 0.1"
+#define VERSION "AmigaNext 0.2"
 
 static FATFS fs;
 static int sd_mounted;
@@ -22,6 +23,8 @@ static uint8_t misc_shadow;
 static char kick_path[160] = "";
 static uint8_t chipset = 0x08;      // ECS (CONFIG_ECS); OCS = 0x00
 static uint8_t video15k = 0;
+static uint8_t hdmi_audio = 1;
+static char hd_path[2][160];
 
 static const char *search_dirs[] = { "/amiga", "/machines/amiga", "" };
 
@@ -35,6 +38,9 @@ static void cfg_save(void)
 	snprintf_(line, sizeof(line), "df1=%s\n", df[1].name);                f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "chipset=%s\n", chipset ? "ecs" : "ocs"); f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "video=%s\n", video15k ? "15k" : "31k"); f_write(&f, line, strlen(line), &n);
+	snprintf_(line, sizeof(line), "hdmi_audio=%u\n", hdmi_audio);        f_write(&f, line, strlen(line), &n);
+	snprintf_(line, sizeof(line), "hd0=%s\n", hd_path[0]);                f_write(&f, line, strlen(line), &n);
+	snprintf_(line, sizeof(line), "hd1=%s\n", hd_path[1]);                f_write(&f, line, strlen(line), &n);
 	f_close(&f);
 }
 
@@ -43,7 +49,7 @@ static void cfg_load(char *df0, char *df1)
 	FIL f; UINT n;
 	df0[0] = df1[0] = 0;
 	if (f_open(&f, "/amiga/amiganext.cfg", FA_READ) != FR_OK) return;
-	char data[600];
+	char data[900];
 	f_read(&f, data, sizeof(data) - 1, &n);
 	data[n] = 0;
 	f_close(&f);
@@ -58,6 +64,9 @@ static void cfg_load(char *df0, char *df1)
 			else if (!strcmp(l, "df1")) strlcpy_(df1, v, 160);
 			else if (!strcmp(l, "chipset")) chipset = strcmp(v, "ocs") ? 0x08 : 0x00;
 			else if (!strcmp(l, "video")) video15k = !strcmp(v, "15k");
+			else if (!strcmp(l, "hdmi_audio")) hdmi_audio = v[0] != '0';
+			else if (!strcmp(l, "hd0")) strlcpy_(hd_path[0], v, sizeof(hd_path[0]));
+			else if (!strcmp(l, "hd1")) strlcpy_(hd_path[1], v, sizeof(hd_path[1]));
 		}
 		if (!e) break;
 		l = e + 1;
@@ -137,12 +146,24 @@ static int find_kickstart(void)
 	return 0;
 }
 
+static void set_misc(void)
+{
+	misc_shadow = (video15k ? MISC_RGB15K : 0) | (hdmi_audio ? 0 : MISC_DVI);
+	MISC = misc_shadow;
+}
+
+static uint8_t hdd_config(void)
+{
+	uint8_t p0 = ide_present(0), p1 = ide_present(1);
+	return (p0 || p1) ? (0x01 | (p0 ? 0x02 : 0) | (p1 ? 0x04 : 0)) : 0;
+}
+
 // ------------------------------------------------------------ core control
 static void apply_config(int reload_kick)
 {
 	uint8_t rstval = SPI_CPU_HLT;
 	spi_uio_cmd8(UIO_MM2_RST, rstval);
-	spi_uio_cmd8(UIO_MM2_HDD, 0);
+	spi_uio_cmd8(UIO_MM2_HDD, hdd_config());
 	spi_uio_cmd8(UIO_MM2_MEM, 0x05);           // 1 MB chip, 512 KB slow, no fast
 	spi_uio_cmd8(UIO_MM2_CPU, 0x00);           // 68000
 	spi_uio_cmd8(UIO_MM2_CHIP, chipset);
@@ -173,7 +194,9 @@ static void amiga_reset(void)
 
 // ------------------------------------------------------------ menu
 enum { M_MAIN, M_FILES };
-static int menu_mode, menu_sel, menu_top, file_target;    // target: 0/1 = DF0/DF1, 2 = kick
+// file targets: 0/1 = DF0/DF1, 2 = Kickstart, 3/4 = HD0/HD1
+enum { T_DF0, T_DF1, T_KICK, T_HD0, T_HD1 };
+static int menu_mode, menu_sel, menu_top, file_target;
 static char cur_dir[128] = "/amiga";
 
 #define MAX_FILES 200
@@ -189,7 +212,7 @@ static void scan_dir(void)
 	file_count = 0;
 	if (strcmp(cur_dir, "/") && cur_dir[0]) { strcpy(file_names[0], ".."); file_isdir[0] = 1; file_count = 1; }
 	if (f_opendir(&d, cur_dir[0] ? cur_dir : "/") != FR_OK) return;
-	const char *want = file_target == 2 ? ".rom" : ".adf";
+	const char *want = file_target == T_KICK ? ".rom" : file_target >= T_HD0 ? ".hdf" : ".adf";
 	while (file_count < MAX_FILES && f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
 		if (fi.fattrib & (AM_HID | AM_SYS)) continue;
 		int dir = (fi.fattrib & AM_DIR) != 0;
@@ -199,7 +222,7 @@ static void scan_dir(void)
 		file_isdir[file_count++] = dir;
 	}
 	f_closedir(&d);
-	// simple sort: directories first, then by name
+	// directories first, then by name
 	for (int i = 1; i < file_count; i++) for (int j = i; j > 0; j--) {
 		int a = j - 1, b = j;
 		if (!strcmp(file_names[a], "..")) break;
@@ -211,7 +234,7 @@ static void scan_dir(void)
 	}
 }
 
-#define MAIN_ITEMS 8
+enum { MI_DF0, MI_DF1, MI_HD0, MI_HD1, MI_EJECT, MI_KICK, MI_CHIP, MI_VGA, MI_HDMI, MI_RESET, MI_EXIT, MAIN_ITEMS };
 
 static void draw_menu(void)
 {
@@ -219,23 +242,24 @@ static void draw_menu(void)
 	osd_clear();
 	if (menu_mode == M_MAIN) {
 		osd_print(0, "      " VERSION, 0);
-		osd_print(1, "", 0);
-		const char *items[MAIN_ITEMS];
-		char d0[34], d1[34], ks[34], cs[34], vm[34];
-		snprintf_(d0, sizeof(d0), "DF0: %s", df[0].status ? basename_(df[0].name) : "*empty*");
-		snprintf_(d1, sizeof(d1), "DF1: %s", df[1].status ? basename_(df[1].name) : "*empty*");
-		snprintf_(ks, sizeof(ks), "Kick: %s", kick_path[0] ? basename_(kick_path) : "*none*");
-		snprintf_(cs, sizeof(cs), "Chipset: %s", chipset ? "ECS" : "OCS");
-		snprintf_(vm, sizeof(vm), "VGA: %s", video15k ? "15 kHz RGB" : "31 kHz");
-		items[0] = d0; items[1] = d1; items[2] = "Eject DF0 / DF1";
-		items[3] = ks; items[4] = cs; items[5] = vm;
-		items[6] = "Reset Amiga"; items[7] = "Exit menu";
+		char it[MAIN_ITEMS][34];
+		snprintf_(it[MI_DF0], 34, "DF0: %s", df[0].status ? basename_(df[0].name) : "*empty*");
+		snprintf_(it[MI_DF1], 34, "DF1: %s", df[1].status ? basename_(df[1].name) : "*empty*");
+		snprintf_(it[MI_HD0], 34, "DH0: %s", ide_present(0) ? basename_(ide_name(0)) : "*none*");
+		snprintf_(it[MI_HD1], 34, "DH1: %s", ide_present(1) ? basename_(ide_name(1)) : "*none*");
+		snprintf_(it[MI_EJECT], 34, "Eject floppies");
+		snprintf_(it[MI_KICK], 34, "Kick: %s", kick_path[0] ? basename_(kick_path) : "*none*");
+		snprintf_(it[MI_CHIP], 34, "Chipset: %s", chipset ? "ECS" : "OCS");
+		snprintf_(it[MI_VGA],  34, "VGA: %s", video15k ? "15 kHz RGB" : "31 kHz");
+		snprintf_(it[MI_HDMI], 34, "HDMI audio: %s", hdmi_audio ? "on" : "off (DVI)");
+		snprintf_(it[MI_RESET], 34, "Reset Amiga");
+		snprintf_(it[MI_EXIT], 34, "Exit menu");
 		for (int i = 0; i < MAIN_ITEMS; i++) {
-			snprintf_(line, sizeof(line), " %s", items[i]);
-			osd_print(2 + i, line, i == menu_sel);
+			snprintf_(line, sizeof(line), " %s", it[i]);
+			osd_print(1 + i, line, i == menu_sel);
 		}
-		osd_print(12, " Arrows/Enter, Esc closes", 0);
-		osd_print(13, " Next: Drive btn or Ext+Enter", 0);
+		osd_print(13, " Enter: pick/eject  Esc: close", 0);
+		osd_print(14, " Drive btn or Ext+Enter = menu", 0);
 		if (!sd_mounted) osd_print(15, " ** No SD card / FAT32 **", 1);
 		else if (!kick_path[0]) osd_print(15, " Put kick.rom in /amiga/", 1);
 	}
@@ -249,7 +273,8 @@ static void draw_menu(void)
 			osd_print(1 + i, line, n == menu_sel);
 		}
 		if (!file_count) osd_print(2, " (no files)", 0);
-		osd_print(15, file_target == 2 ? " Choose Kickstart (.rom)" : " Choose disk (.adf)", 0);
+		osd_print(15, file_target == T_KICK ? " Choose Kickstart (.rom)" :
+		              file_target >= T_HD0 ? " Choose hard disk (.hdf)" : " Choose disk (.adf)", 0);
 	}
 	osd_update();
 }
@@ -272,6 +297,15 @@ static void menu_open(void)
 
 static void menu_close(void) { osd_show(0); }
 
+// hard disk change: reopen the image and restart the Amiga with the new IDE config
+static void set_hd(int unit, const char *path)
+{
+	strlcpy_(hd_path[unit], path ? path : "", sizeof(hd_path[unit]));
+	ide_open(unit, hd_path[unit]);
+	apply_config(0);
+	cfg_save();
+}
+
 static void menu_key(int k)
 {
 	if (menu_mode == M_MAIN) {
@@ -279,15 +313,22 @@ static void menu_key(int k)
 		case MK_UP:   menu_sel = (menu_sel + MAIN_ITEMS - 1) % MAIN_ITEMS; break;
 		case MK_DOWN: menu_sel = (menu_sel + 1) % MAIN_ITEMS; break;
 		case MK_ESC:  menu_close(); return;
+		case MK_BACK:
+			// Backspace/Delete on a drive line removes the disk
+			if (menu_sel == MI_DF0 || menu_sel == MI_DF1) { EjectFloppy(&df[menu_sel]); cfg_save(); }
+			if (menu_sel == MI_HD0 || menu_sel == MI_HD1) set_hd(menu_sel - MI_HD0, 0);
+			break;
 		case MK_LEFT: case MK_RIGHT: case MK_ENTER:
 			switch (menu_sel) {
-			case 0: case 1: if (k == MK_ENTER) open_files(menu_sel); break;
-			case 2: EjectFloppy(&df[0]); EjectFloppy(&df[1]); cfg_save(); break;
-			case 3: if (k == MK_ENTER) open_files(2); break;
-			case 4: chipset ^= 0x08; spi_uio_cmd8(UIO_MM2_CHIP, chipset); amiga_reset(); cfg_save(); break;
-			case 5: video15k ^= 1; misc_shadow = video15k ? MISC_RGB15K : 0; MISC = misc_shadow; cfg_save(); break;
-			case 6: amiga_reset(); menu_close(); return;
-			case 7: menu_close(); return;
+			case MI_DF0: case MI_DF1: if (k == MK_ENTER) open_files(menu_sel == MI_DF0 ? T_DF0 : T_DF1); break;
+			case MI_HD0: case MI_HD1: if (k == MK_ENTER) open_files(menu_sel == MI_HD0 ? T_HD0 : T_HD1); break;
+			case MI_EJECT: EjectFloppy(&df[0]); EjectFloppy(&df[1]); cfg_save(); break;
+			case MI_KICK: if (k == MK_ENTER) open_files(T_KICK); break;
+			case MI_CHIP: chipset ^= 0x08; spi_uio_cmd8(UIO_MM2_CHIP, chipset); amiga_reset(); cfg_save(); break;
+			case MI_VGA:  video15k ^= 1; set_misc(); cfg_save(); break;
+			case MI_HDMI: hdmi_audio ^= 1; set_misc(); cfg_save(); break;
+			case MI_RESET: amiga_reset(); menu_close(); return;
+			case MI_EXIT: menu_close(); return;
 			}
 			break;
 		}
@@ -298,7 +339,10 @@ static void menu_key(int k)
 		case MK_DOWN: if (menu_sel < file_count - 1) menu_sel++; break;
 		case MK_LEFT:  menu_sel = menu_sel > 13 ? menu_sel - 13 : 0; break;
 		case MK_RIGHT: menu_sel = menu_sel + 13 < file_count ? menu_sel + 13 : (file_count ? file_count - 1 : 0); break;
-		case MK_ESC: case MK_BACK: menu_mode = M_MAIN; menu_sel = file_target == 2 ? 3 : file_target; break;
+		case MK_ESC: case MK_BACK:
+			menu_mode = M_MAIN;
+			menu_sel = file_target == T_KICK ? MI_KICK : file_target >= T_HD0 ? MI_HD0 + file_target - T_HD0 : file_target;
+			break;
 		case MK_ENTER:
 			if (!file_count) break;
 			if (file_isdir[menu_sel]) {
@@ -316,16 +360,14 @@ static void menu_key(int k)
 			else {
 				char path[160];
 				snprintf_(path, sizeof(path), "%s/%s", cur_dir, file_names[menu_sel]);
-				if (file_target == 2) {
+				if (file_target == T_KICK) {
 					strlcpy_(kick_path, path, sizeof(kick_path));
 					apply_config(1);
 					cfg_save();
-					menu_close();
-					return;
 				}
-				InsertFloppy(&df[file_target], path);
-				cfg_save();
-				menu_mode = M_MAIN; menu_sel = file_target;
+				else if (file_target >= T_HD0) set_hd(file_target - T_HD0, path);
+				else { InsertFloppy(&df[file_target], path); cfg_save(); }
+				menu_mode = M_MAIN;
 				menu_close();
 				return;
 			}
@@ -361,9 +403,12 @@ int main(void)
 	}
 	printf_("sd: %s\n", sd_mounted ? "mounted" : "not found");
 	if (sd_mounted) cfg_load(df0, df1);
-	misc_shadow = video15k ? MISC_RGB15K : 0;
-	MISC = misc_shadow;
+	set_misc();
 
+	ide_open(0, hd_path[0]);
+	ide_open(1, hd_path[1]);
+	ide_open(2, 0);                    // secondary port: no drives, but answer its resets
+	ide_open(3, 0);
 	apply_config(1);
 	if (df0[0]) InsertFloppy(&df[0], df0);
 	if (df1[0]) InsertFloppy(&df[1], df1);
@@ -381,6 +426,9 @@ int main(void)
 		spi_w(0);
 		DisableFpga();
 		HandleFDD(c1, c2);
+
+		// hard disk requests from Gayle
+		ide_poll();
 
 		input_poll();
 		if (input_take_menu_toggle()) { if (osd_visible()) menu_close(); else menu_open(); }

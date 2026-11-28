@@ -28,13 +28,16 @@ read_verilog [list \
 	$root/next/cpu68k.v \
 	$root/next/sram_ctrl.v \
 	$root/next/linedoubler.v \
-	$root/next/dvi_out.v \
+	$root/next/hdmi_out.v \
+	$root/next/host_ide.v \
 	$root/next/next_io.v \
 	$root/next/host_soc.v \
 	$root/next/picorv32.v \
 	$root/next/osd.v \
 	$root/next/stubs.v \
 	$root/next/denise_colortable_ram_mf.v ]
+# HDMI packets (hdl-util/hdmi, MIT) and the transmitter
+read_verilog -sv [glob $root/next/hdmi/*.sv]
 
 # ROM/RAM images read with $readmem*: fx68k microcode and the firmware
 foreach f [list $root/rtl/fx68k/microrom.mem $root/rtl/fx68k/nanorom.mem] { file copy -force $f $out/ }

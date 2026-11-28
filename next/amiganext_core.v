@@ -51,9 +51,12 @@ module amiganext_core
 	output reg    vga_hs,
 	output reg    vga_vs,
 
-	// audio
+	// audio: sigma-delta pins and 16-bit samples at 48 kHz for HDMI
 	output        audio_l,
 	output        audio_r,
+	output [15:0] pcm_l,
+	output [15:0] pcm_r,
+	output reg    pcm_ce,
 
 	output  [7:0] misc
 );
@@ -107,6 +110,30 @@ wire  [7:0] kbd_mouse_data;
 wire  [1:0] kbd_mouse_type;
 wire        kbd_mouse_level;
 wire  [2:0] mouse_buttons;
+
+// ------------------------------------------------------------------ IDE host bridge
+wire  [5:0] ide_req;
+wire  [4:0] ide_addr;
+wire        ide_wr, ide_rd;
+wire [15:0] ide_wdata, ide_rdata, ide_io_dout, mm_io_dout;
+
+host_ide host_ide
+(
+	.clk      (clk_sys),
+	.io_uio   (io_uio),
+	.io_strobe(io_strobe),
+	.io_din   (io_din),
+	.io_dout  (ide_io_dout),
+	.ide_din  (ide_rdata),
+	.ide_dout (ide_wdata),
+	.ide_addr (ide_addr),
+	.ide_rd   (ide_rd),
+	.ide_wr   (ide_wr),
+	.ide_req  (ide_req)
+);
+
+// reply word for the control CPU: floppy channel or IDE (UIO) channel
+assign io_dout = io_fpga ? mm_io_dout : ide_io_dout;
 
 // ------------------------------------------------------------------ Minimig
 wire [15:0] ram_data, ramdata_in;
@@ -188,7 +215,7 @@ minimig minimig
 	.IO_STROBE    (io_strobe),
 	.IO_WAIT      (io_wait),
 	.IO_DIN       (io_din),
-	.IO_DOUT      (io_dout),
+	.IO_DOUT      (mm_io_dout),
 
 	// video
 	._hsync       (hs_n),
@@ -225,16 +252,16 @@ minimig minimig
 	.memcfg       (),
 	.bootrom      (),
 
-	// IDE (not wired up yet)
+	// IDE (Gayle), served by the control CPU through host_ide
 	.ide_ena      (),
 	.ide_fast     (),
 	.ide_ext_irq  (1'b0),
-	.ide_req      (),
-	.ide_address  (5'd0),
-	.ide_write    (1'b0),
-	.ide_writedata(16'd0),
-	.ide_read     (1'b0),
-	.ide_readdata ()
+	.ide_req      (ide_req),
+	.ide_address  (ide_addr),
+	.ide_write    (ide_wr),
+	.ide_writedata(ide_wdata),
+	.ide_read     (ide_rd),
+	.ide_readdata (ide_rdata)
 );
 
 // ------------------------------------------------------------------ SRAM
@@ -388,6 +415,19 @@ end
 
 // ------------------------------------------------------------------ audio
 sigma_delta dac_l (.clk(clk_sys), .din({ldata, 1'b0}), .dout(audio_l));
+
+// 48 kHz sample strobe for HDMI audio (exact on average: 48000 / 28375000)
+reg [24:0] pcm_acc = 0;
+always @(posedge clk_sys) begin
+	pcm_ce <= 0;
+	if (pcm_acc >= 25'd28375000 - 25'd48000) begin
+		pcm_acc <= pcm_acc + 25'd48000 - 25'd28375000;
+		pcm_ce  <= 1;
+	end
+	else pcm_acc <= pcm_acc + 25'd48000;
+end
+assign pcm_l = {ldata, 1'b0};
+assign pcm_r = {rdata, 1'b0};
 sigma_delta dac_r (.clk(clk_sys), .din({rdata, 1'b0}), .dout(audio_r));
 
 endmodule

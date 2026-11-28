@@ -7,7 +7,7 @@
 // the Minimig core over the same 16-bit host port the ARM uses.
 //
 // Memory map
-//   0x0000_0000  64 KB block RAM (code, data, stack), loaded from fw.hex
+//   0x0000_0000  96 KB block RAM (code, data, stack), loaded from fw.hex
 //   0x1000_0000  peripherals (32-bit registers, see below)
 //
 // GPL-3.0
@@ -75,7 +75,7 @@ picorv32 #(
 	.CATCH_MISALIGN    (0),
 	.CATCH_ILLINSN     (0),
 	.PROGADDR_RESET    (32'h0000_0000),
-	.STACKADDR         (32'h0001_0000)
+	.STACKADDR         (32'h0001_8000)
 ) cpu (
 	.clk       (clk),
 	.resetn    (~reset),
@@ -95,7 +95,7 @@ picorv32 #(
 );
 
 // ---------------------------------------------------------------- RAM
-(* ram_style = "block" *) reg [31:0] ram [0:16383];
+(* ram_style = "block" *) reg [31:0] ram [0:24575];
 initial $readmemh(FW_HEX, ram);
 
 wire        sel_ram = (mem_addr[31:28] == 4'h0);
@@ -106,13 +106,13 @@ reg         ram_ack = 0;
 always @(posedge clk) begin
 	ram_ack <= 0;
 	if (mem_valid & sel_ram & ~ram_ack & ~mem_ready) begin
-		if (mem_wstrb[0]) ram[mem_addr[15:2]][ 7: 0] <= mem_wdata[ 7: 0];
-		if (mem_wstrb[1]) ram[mem_addr[15:2]][15: 8] <= mem_wdata[15: 8];
-		if (mem_wstrb[2]) ram[mem_addr[15:2]][23:16] <= mem_wdata[23:16];
-		if (mem_wstrb[3]) ram[mem_addr[15:2]][31:24] <= mem_wdata[31:24];
+		if (mem_wstrb[0]) ram[mem_addr[16:2]][ 7: 0] <= mem_wdata[ 7: 0];
+		if (mem_wstrb[1]) ram[mem_addr[16:2]][15: 8] <= mem_wdata[15: 8];
+		if (mem_wstrb[2]) ram[mem_addr[16:2]][23:16] <= mem_wdata[23:16];
+		if (mem_wstrb[3]) ram[mem_addr[16:2]][31:24] <= mem_wdata[31:24];
 		ram_ack <= 1;
 	end
-	ram_q <= ram[mem_addr[15:2]];
+	ram_q <= ram[mem_addr[16:2]];
 end
 
 // ---------------------------------------------------------------- PS/2

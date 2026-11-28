@@ -22,7 +22,7 @@ for p in pathlib.Path(sys.argv[1]).glob('*.v'):
         out.append(line)
     p.write_text('\n'.join(out))
 PY
-NEXT=$(ls $ROOT/next/*.v | grep -v "picorv32\|/osd.v" | tr "\n" " ")
+NEXT="$(ls $ROOT/next/*.v | grep -v "picorv32\|/osd.v" | tr "\n" " ") $ROOT/tools/lint/hdmi_tx_bb.v"
 cp "$ROOT/fw/build/fw.hex" "$T/fw.hex" 2>/dev/null || echo "00000013" > "$T/fw.hex"
 cd "$T"
 STEP="hierarchy -check -top amiganext_top; proc; check -assert"

@@ -20,7 +20,16 @@ module tb
 	output        osd_vs,
 
 	input  [19:0] peek_addr,
-	output [15:0] peek_data
+	output [15:0] peek_data,
+
+	// HDMI: test audio from C++ when aud_test = 1, TMDS words out
+	input         aud_test,
+	input  [15:0] aud_l_in,
+	input  [15:0] aud_r_in,
+	output        pcm_ce,
+	output  [9:0] tmds0,
+	output  [9:0] tmds1,
+	output  [9:0] tmds2
 );
 
 wire [19:0] sram_a;
@@ -81,7 +90,30 @@ amiganext_core core
 	.vga_vs      (),
 	.audio_l     (),
 	.audio_r     (),
-	.misc        ()
+	.pcm_l       (pcm_l),
+	.pcm_r       (pcm_r),
+	.pcm_ce      (pcm_ce),
+	.misc        (misc)
+);
+
+wire [15:0] pcm_l, pcm_r;
+wire  [7:0] misc;
+
+hdmi_tx #(.VIDEO_RATE(28.375E6), .AUDIO_RATE(48000)) hdmi
+(
+	.clk     (clk_sys),
+	.reset   (reset),
+	.rgb     (osd_rgb),
+	.de      (osd_de),
+	.hs      (osd_hs),
+	.vs      (osd_vs),
+	.audio_ce(pcm_ce),
+	.audio_l (aud_test ? aud_l_in : pcm_l),
+	.audio_r (aud_test ? aud_r_in : pcm_r),
+	.dvi_mode(misc[2]),
+	.tmds0   (tmds0),
+	.tmds1   (tmds1),
+	.tmds2   (tmds2)
 );
 
 endmodule

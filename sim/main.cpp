@@ -138,6 +138,125 @@ struct Video {
 	}
 } video;
 
+
+// ------------------------------------------------------------ HDMI receiver model
+// Decodes the three TMDS words per pixel the way a sink would: control,
+// guard bands, TERC4 data islands (with BCH ECC checks) and video.
+struct Hdmi {
+	int terc4[1024]; int ctrl[1024];
+	enum { NONE, VGUARD, DGUARD, TERC, CTRL, VIDEO } last = NONE;
+	int run = 0;                 // TERC4 cycles in the current island
+	int pre_run = 0;             // consecutive data-island preamble cycles
+	bool in_island = false;
+	uint32_t hdr = 0; uint64_t sub[4] = {0,0,0,0};
+	uint64_t packets = 0, bad_ecc = 0, bad_structure = 0, types[256] = {0};
+	uint32_t acr_n = 0, acr_cts = 0;
+	std::vector<int16_t> left;   // decoded audio samples (L)
+	uint64_t video_pixels = 0, video_mismatch = 0, first_mm = 0, last_mm = 0;
+	uint32_t rgb_hist[4] = {0,0,0,0}; int de_hist[4] = {0,0,0,0};
+	int vline = 0, vcol = 0, vs_prev = 0, de_prev2 = 0;
+	Hdmi() {
+		static const char *t[16] = {"1010011100","1001100011","1011100100","1011100010","0101110001","0100011110",
+			"0110001110","0100111100","1011001100","0100111001","0110011100","1011000110","1010001110","1001110001",
+			"0101100011","1011000011"};
+		for (int i = 0; i < 1024; i++) terc4[i] = -1, ctrl[i] = -1;
+		for (int k = 0; k < 16; k++) { int v = 0; for (int b = 0; b < 10; b++) v = (v << 1) | (t[k][b] - '0'); terc4[v] = k; }
+		ctrl[0b1101010100] = 0; ctrl[0b0010101011] = 1; ctrl[0b0101010100] = 2; ctrl[0b1010101011] = 3;
+	}
+	static uint8_t ecc8(const uint8_t *bits, int n) {
+		uint8_t e = 0;
+		for (int i = 0; i < n; i++) e = (e >> 1) ^ (((e ^ bits[i]) & 1) ? 0x83 : 0);
+		return e;
+	}
+	static int tmds_decode(int q) {
+		int d = q & 0xFF; if (q & 0x200) d ^= 0xFF;
+		int out = d & 1;
+		for (int i = 1; i < 8; i++) {
+			int b = ((d >> i) ^ (d >> (i - 1))) & 1;
+			if (!(q & 0x100)) b ^= 1;
+			out |= b << i;
+		}
+		return out;
+	}
+	void finish_packet() {
+		packets++;
+		uint8_t hb[24], hp = (hdr >> 24) & 0xFF;
+		for (int i = 0; i < 24; i++) hb[i] = (hdr >> i) & 1;
+		if (ecc8(hb, 24) != hp) bad_ecc++;
+		for (int k = 0; k < 4; k++) {
+			uint8_t sb[56]; for (int i = 0; i < 56; i++) sb[i] = (sub[k] >> i) & 1;
+			if (ecc8(sb, 56) != ((sub[k] >> 56) & 0xFF)) bad_ecc++;
+		}
+		uint8_t type = hdr & 0xFF;
+		types[type]++;
+		if (type == 0x01) {
+			uint64_t s = sub[0];
+			acr_cts = (((s >> 8) & 0x0F) << 16) | (((s >> 16) & 0xFF) << 8) | ((s >> 24) & 0xFF);
+			acr_n   = (((s >> 32) & 0x0F) << 16) | (((s >> 40) & 0xFF) << 8) | ((s >> 48) & 0xFF);
+		}
+		if (type == 0x02) {
+			uint8_t present = (hdr >> 8) & 0x0F;
+			for (int k = 0; k < 4; k++) if (present & (1 << k)) left.push_back((int16_t)((sub[k] >> 8) & 0xFFFF));
+		}
+	}
+	void tick(int q0, int q1, int q2, uint32_t rgb_in, bool de_in, bool vs_in = false) {
+		if (vs_in && !vs_prev) vline = 0;
+		vs_prev = vs_in;
+		if (de_in) vcol++;
+		if (!de_in && de_prev2) { vline++; vcol = 0; }
+		de_prev2 = de_in;
+		// sink-side view of the expected pixel (hdmi_tx delays video and DE by 3 clocks)
+		rgb_hist[3] = rgb_hist[2]; rgb_hist[2] = rgb_hist[1]; rgb_hist[1] = rgb_hist[0]; rgb_hist[0] = rgb_in;
+		de_hist[3] = de_hist[2]; de_hist[2] = de_hist[1]; de_hist[1] = de_hist[0]; de_hist[0] = de_in;
+
+		bool vguard = q0 == 0b1011001100 && q1 == 0b0100110011 && q2 == 0b1011001100;
+		bool dguard = q1 == 0b0100110011 && q2 == 0b0100110011 && terc4[q0] >= 0;
+		bool terc   = terc4[q0] >= 0 && terc4[q1] >= 0 && terc4[q2] >= 0 && !dguard;
+		bool isctrl = ctrl[q0] >= 0 && ctrl[q1] >= 0 && ctrl[q2] >= 0;
+
+		if (isctrl) {
+			// data island preamble: CTL0..3 = 1,0,1,0 -> ch1 = 01, ch2 = 01
+			if (ctrl[q1] == 1 && ctrl[q2] == 1) pre_run++; else pre_run = 0;
+			if (in_island) { bad_structure++; in_island = false; }
+			last = CTRL; return;
+		}
+		if (dguard) {
+			// guard bands are 2 cycles: leading (after the preamble) or trailing (after packets)
+			if (!in_island && last == CTRL) {
+				if (pre_run != 8) bad_structure++;
+				in_island = true; run = 0;
+			}
+			else if (in_island && run > 0) {
+				if (run % 32) bad_structure++;
+				in_island = false;
+			}
+			pre_run = 0; last = DGUARD; return;
+		}
+		if (terc && in_island) {
+			int c = run % 32;
+			if (c == 0) { hdr = 0; for (int k = 0; k < 4; k++) sub[k] = 0; }
+			int d0 = terc4[q0], d1 = terc4[q1], d2 = terc4[q2];
+			hdr |= (uint32_t)((d0 >> 2) & 1) << c;
+			for (int k = 0; k < 4; k++) {
+				sub[k] |= (uint64_t)((d1 >> k) & 1) << (2 * c);
+				sub[k] |= (uint64_t)((d2 >> k) & 1) << (2 * c + 1);
+			}
+			if (c == 31) finish_packet();
+			run++; last = TERC; return;
+		}
+		if (vguard) { last = VGUARD; pre_run = 0; return; }
+		// video period
+		if (de_hist[3]) {
+			video_pixels++;
+			uint32_t got = (tmds_decode(q2) << 16) | (tmds_decode(q1) << 8) | tmds_decode(q0);
+			// the first frame after reset is ignored (the transmitter is still learning the timing)
+			if (got != rgb_hist[3] && video_pixels > 600000) { if (!video_mismatch) first_mm = video_pixels; last_mm = video_pixels; video_mismatch++;
+				if (video_mismatch < 10) printf("[tb] mismatch at line %d col %d: got %06X expected %06X\n", vline, vcol, got, rgb_hist[3]); }
+		}
+		last = VIDEO; pre_run = 0;
+	}
+} hdmi;
+
 static uint16_t peek(uint32_t byte_addr) { top->peek_addr = byte_addr >> 1; top->eval(); return top->peek_data; }
 
 int main(int argc, char **argv)
@@ -152,7 +271,8 @@ int main(int argc, char **argv)
 	top->reset = 1; top->clk_sys = 0; top->clk_114 = 0; top->sd_miso = 1;
 	top->eval();
 
-	uint64_t sys_cycles = 0;
+	uint64_t sys_cycles = 0, pcm_count = 0;
+	top->aud_test = 1;
 	const uint64_t limit = (uint64_t)(max_ms * 28375.0);
 	int last_ms = -1; bool ram_ok = false, flop_done = false;
 	int frames_at_pass = -1;
@@ -168,28 +288,52 @@ int main(int argc, char **argv)
 		sys_cycles++;
 		if (sys_cycles == 64) top->reset = 0;
 		sd.tick(); uart.tick(); video.tick();
+		hdmi.tick(top->tmds0, top->tmds1, top->tmds2, top->osd_rgb, top->osd_de, top->osd_vs);
+		if (top->pcm_ce) {                          // 48 kHz test tone: sawtooth on the left channel
+			pcm_count++;
+			top->aud_l_in = (uint16_t)(pcm_count * 1000);
+			top->aud_r_in = (uint16_t)(-(int)pcm_count * 1000);
+		}
 
 		int ms = (int)(sys_cycles / 28375);
 		if (ms != last_ms && (ms % 50) == 0) {
 			last_ms = ms;
-			uint16_t r0 = peek(0x100), r1 = peek(0x104), hb = peek(0x102);
-			printf("[tb] %5d ms  sd reads %llu  $100=%04X $102=%04X $104=%04X  frames %d\n",
-			       ms, (unsigned long long)sd.reads, r0, hb, r1, video.frames);
+			uint16_t r0 = peek(0x100), r1 = peek(0x104), hb = peek(0x102), r2 = peek(0x106);
+			printf("[tb] %5d ms  sd reads %llu  $100=%04X $102=%04X $104=%04X $106=%04X  frames %d  hdmi packets %llu\n",
+			       ms, (unsigned long long)sd.reads, r0, hb, r1, r2, video.frames, (unsigned long long)hdmi.packets);
 			fflush(stdout);
 			if (r0 == 0x600D) ram_ok = true;
 			if (r0 == 0xBAD1 || r0 == 0xBAD2) break;
-			if (r1 == 0x0F0F || r1 == 0xBAD3) { flop_done = true; if (frames_at_pass < 0) frames_at_pass = video.frames; }
+			if (r1 == 0xBAD3 || r2 == 0x1DE0 || r2 == 0xBAD4) { flop_done = true; if (frames_at_pass < 0) frames_at_pass = video.frames; }
 			if (flop_done && video.frames >= frames_at_pass + 2) break;
 		}
 	}
 
 	video.save("frame.ppm");
-	uint16_t r0 = peek(0x100), r1 = peek(0x104);
+	uint16_t r0 = peek(0x100), r1 = peek(0x104), r2 = peek(0x106);
+	uint32_t hdword = (peek(0x110) << 16) | peek(0x112);
 	uint32_t info = (peek(0x108) << 16) | peek(0x10A), data = (peek(0x10C) << 16) | peek(0x10E);
 	uint32_t c = video.centre();
 	printf("[tb] result: RAM %s, floppy %s (info %08X data %08X), frame %dx%d centre #%06X\n",
 	       r0 == 0x600D ? "PASS" : (r0 == 0xBAD1 ? "FAIL(chip)" : r0 == 0xBAD2 ? "FAIL(slow)" : "no result"),
 	       r1 == 0x0F0F ? "PASS" : (r1 == 0xBAD3 ? "FAIL" : "no result"), info, data, video.w, video.h, c);
+	printf("[tb] hard disk %s (first long %08X)\n", r2 == 0x1DE0 ? "PASS" : r2 == 0xBAD4 ? "FAIL" : "no result", hdword);
+
+	// HDMI checks
+	int saw_ok = 1, nsamp = (int)hdmi.left.size();
+	for (int i = 1; i < nsamp; i++) if ((int16_t)(hdmi.left[i] - hdmi.left[i-1]) != 1000) { saw_ok = 0; break; }
+	double secs = sys_cycles / 28375000.0;
+	printf("[tb] hdmi: %llu packets, ECC errors %llu, structure errors %llu; ACR %llu (N=%u CTS=%u), audio %llu, AVI %llu, audio IF %llu, SPD %llu\n",
+	       (unsigned long long)hdmi.packets, (unsigned long long)hdmi.bad_ecc, (unsigned long long)hdmi.bad_structure,
+	       (unsigned long long)hdmi.types[1], hdmi.acr_n, hdmi.acr_cts, (unsigned long long)hdmi.types[2],
+	       (unsigned long long)hdmi.types[0x82], (unsigned long long)hdmi.types[0x84], (unsigned long long)hdmi.types[0x83]);
+	printf("[tb] hdmi: %d samples decoded (%.0f/s, pcm_ce %llu), sawtooth %s; video %llu pixels, %llu mismatches\n",
+	       nsamp, nsamp / secs, (unsigned long long)pcm_count, saw_ok && nsamp > 1000 ? "intact" : "BROKEN",
+	       (unsigned long long)hdmi.video_pixels, (unsigned long long)hdmi.video_mismatch);
+	bool hdmi_ok = hdmi.bad_ecc == 0 && hdmi.bad_structure == 0 && hdmi.acr_n == 6144 &&
+	               hdmi.acr_cts >= 28370 && hdmi.acr_cts <= 28380 && saw_ok && nsamp > 1000 && hdmi.video_mismatch == 0;
+	if (hdmi.video_mismatch) printf("[tb] hdmi: video mismatches between pixel %llu and %llu\n", (unsigned long long)hdmi.first_mm, (unsigned long long)hdmi.last_mm);
+	printf("[tb] HDMI audio %s\n", hdmi_ok ? "PASS" : "FAIL");
 	delete top;
-	return (r0 == 0x600D && r1 == 0x0F0F) ? 0 : 1;
+	return (r0 == 0x600D && r1 == 0x0F0F && r2 == 0x1DE0 && hdmi_ok) ? 0 : 1;
 }

@@ -1,5 +1,5 @@
-/* AmigaNext control CPU: 64 KB block RAM at 0 */
-MEMORY { RAM (rwx) : ORIGIN = 0x00000000, LENGTH = 64K }
+/* AmigaNext control CPU: 96 KB block RAM at 0 */
+MEMORY { RAM (rwx) : ORIGIN = 0x00000000, LENGTH = 96K }
 SECTIONS {
 	.text : { *(.text.start) *(.text*) *(.rodata*) *(.srodata*) } > RAM
 	.data : { *(.data*) *(.sdata*) } > RAM

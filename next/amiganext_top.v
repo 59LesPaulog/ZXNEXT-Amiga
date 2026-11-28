@@ -4,7 +4,7 @@
 //   68000 (fx68k) at 7.09 MHz, OCS/ECS chipset
 //   1 MB chip RAM + 512 KB slow RAM + 512 KB Kickstart in the 2 MB SRAM
 //   floppy DF0/DF1 from .adf files on the SD card
-//   HDMI (DVI, 720x576-style 31 kHz, no HDMI audio), VGA, analogue audio
+//   HDMI with 48 kHz audio (31 kHz video), VGA, analogue audio
 //   PS/2 keyboard and mouse, Next membrane keyboard, two joysticks
 //
 // GPL-3.0
@@ -105,6 +105,8 @@ wire  [1:0] ps2_clk_low, ps2_dat_low;
 wire [23:0] osd_rgb;
 wire        osd_de, osd_hs, osd_vs;
 wire  [7:0] misc;
+wire [15:0] pcm_l, pcm_r;
+wire        pcm_ce;
 
 assign ram_data_io = sram_dout_en ? sram_dout : 16'hZZZZ;
 assign ps2_clk_io  = ps2_clk_low[0] ? 1'b0 : 1'bz;
@@ -151,23 +153,30 @@ amiganext_core core
 	.vga_vs      (vsync_o),
 	.audio_l     (audioext_l_o),
 	.audio_r     (audioext_r_o),
+	.pcm_l       (pcm_l),
+	.pcm_r       (pcm_r),
+	.pcm_ce      (pcm_ce),
 	.misc        (misc)
 );
 
-// ------------------------------------------------------------------ HDMI (DVI)
-dvi_out dvi
+// ------------------------------------------------------------------ HDMI (video + audio)
+hdmi_out hdmi
 (
-	.clk   (clk_sys),
-	.clk5x (clk_tmds),
-	.rst   (reset),
-	.r     (osd_rgb[23:16]),
-	.g     (osd_rgb[15:8]),
-	.b     (osd_rgb[7:0]),
-	.de    (osd_de),
-	.hs    (osd_hs),
-	.vs    (osd_vs),
-	.tmds_p(hdmi_p_o),
-	.tmds_n(hdmi_n_o)
+	.clk     (clk_sys),
+	.clk5x   (clk_tmds),
+	.rst     (reset),
+	.r       (osd_rgb[23:16]),
+	.g       (osd_rgb[15:8]),
+	.b       (osd_rgb[7:0]),
+	.de      (osd_de),
+	.hs      (osd_hs),
+	.vs      (osd_vs),
+	.audio_ce(pcm_ce),
+	.audio_l (pcm_l),
+	.audio_r (pcm_r),
+	.dvi_mode(misc[2]),
+	.tmds_p  (hdmi_p_o),
+	.tmds_n  (hdmi_n_o)
 );
 
 // ------------------------------------------------------------------ reboot to the Next core

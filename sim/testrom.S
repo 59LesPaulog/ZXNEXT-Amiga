@@ -1,8 +1,9 @@
 // AmigaNext simulation test ROM (512 KB, mapped at $F80000)
 // Checks the 68000, the CIA overlay switch, chip/slow RAM through the
 // SRAM controller and a DF0 track read via disk DMA + firmware MFM, then shows the result as the background colour:
-//   green = all passed, red = chip RAM, blue = slow RAM, orange = floppy
-// Results for the testbench: $100 = $600D (RAM ok), $104 = $0F0F (floppy ok).
+//   green = all passed, red = chip RAM, blue = slow RAM, orange = floppy,
+//   purple = hard disk.  Results for the testbench: $100 = $600D (RAM ok),
+//   $104 = $0F0F (floppy ok), $106 = $1DE0 (hard disk ok).
 // (Written for LLVM's M68k assembler, which accepts a limited syntax.)
 
 	.text
@@ -117,8 +118,55 @@ skip:	move.w	(%a0)+, %d0             // skip sync words
 	move.l	#4, %d4                 // ADF pattern: (track<<24)|(sector<<16)|offset
 	cmp.l	%d2, %d4
 	bne	flopfail
-	move.w	#0x00f0, 0x180(%a5)     // green: everything passed
 	move.w	#0x0F0F, 4(%a6)         // $104: floppy passed
+
+	// ---- hard disk: read LBA 5 from DH0 through Gayle IDE (PIO)
+	move.w	#0x0f0f, 0x180(%a5)     // purple while reading the hard disk
+	lea	0xda2000, %a0           // Gayle task file, port 0
+	lea	0x20000, %a2
+	move.l	#3000000, %d1
+iw1:	move.b	0x1c(%a0), %d0          // status
+	btst	#7, %d0                 // BSY
+	beq	iw1d
+	sub.l	#1, %d1
+	bne	iw1
+	bra	idefail
+iw1d:	move.b	#0xE0, 0x18(%a0)        // LBA, master
+	move.b	#1, 0x8(%a0)            // 1 sector
+	move.b	#5, 0xc(%a0)            // LBA 7:0
+	move.b	#0, 0x10(%a0)
+	move.b	#0, 0x14(%a0)
+	move.b	#0x20, 0x1c(%a0)        // READ SECTORS
+	move.l	#3000000, %d1
+iw2:	move.b	0x1c(%a0), %d0
+	btst	#7, %d0
+	bne	iw2n
+	btst	#3, %d0                 // DRQ
+	bne	iw2d
+iw2n:	sub.l	#1, %d1
+	bne	iw2
+	bra	idefail
+iw2d:	move.l	#256, %d1
+ird:	move.w	(%a0), %d0
+	move.w	%d0, (%a2)+
+	sub.l	#1, %d1
+	bne	ird
+	lea	0x20000, %a2
+	move.l	(%a2), %d2
+	move.l	%d2, 16(%a6)            // $110: first long of the sector
+	move.l	#0xD0005000, %d4        // test HDF pattern: $D0000000 | sector<<12 | offset
+	cmp.l	%d2, %d4
+	bne	idefail
+	move.l	508(%a2), %d2
+	move.l	#0xD00051FC, %d4
+	cmp.l	%d2, %d4
+	bne	idefail
+	move.w	#0x1DE0, 6(%a6)         // $106: hard disk passed
+	move.w	#0x00f0, 0x180(%a5)     // green: everything passed
+	bra	done
+idefail:
+	move.w	#0xBAD4, 6(%a6)
+	move.w	#0x0f0f, 0x180(%a5)     // purple
 	bra	done
 flopfail:
 	move.w	#0x0f80, 0x180(%a5)     // orange
