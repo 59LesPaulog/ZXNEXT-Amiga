@@ -6,3 +6,4 @@ vivado/.Xil/
 *.jou
 *.log
 tools/lint/stat.txt
+vivado/build_aga/

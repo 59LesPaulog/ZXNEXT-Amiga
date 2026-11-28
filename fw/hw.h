@@ -19,7 +19,7 @@
 #define PS2_LINES   REG(0x0A)   // write [3:2] data low, [1:0] clk low; read [3:2] data, [1:0] clk
 #define UART        REG(0x0B)   // write byte / read [0] busy
 #define MISC        REG(0x0C)   // [1] 15 kHz RGB on VGA, [7] reboot to Next
-#define INPUTS      REG(0x0D)   // [5:0] joy L, [13:8] joy R, [18:16] buttons, [19] fdd led
+#define INPUTS      REG(0x0D)   // [5:0] joy L, [13:8] joy R, [18:16] buttons, [19] fdd led, [20] AGA build
 #define MS_TIMER    REG(0x0E)   // milliseconds since power-on
 
 #define HOST_UIO  1

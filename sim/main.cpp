@@ -262,7 +262,7 @@ static uint16_t peek(uint32_t byte_addr) { top->peek_addr = byte_addr >> 1; top-
 int main(int argc, char **argv)
 {
 	Verilated::commandArgs(argc, argv);
-	if (argc < 2) { fprintf(stderr, "usage: Vtb sd.img [max_ms]\n"); return 2; }
+	if (argc < 2) { fprintf(stderr, "usage: Vtb sd.img [max_ms] [aga]\n"); return 2; }
 	sd.img = fopen(argv[1], "r+b");
 	if (!sd.img) { perror(argv[1]); return 2; }
 	double max_ms = argc > 2 ? atof(argv[2]) : 3000;
@@ -319,6 +319,26 @@ int main(int argc, char **argv)
 	       r1 == 0x0F0F ? "PASS" : (r1 == 0xBAD3 ? "FAIL" : "no result"), info, data, video.w, video.h, c);
 	printf("[tb] hard disk %s (first long %08X)\n", r2 == 0x1DE0 ? "PASS" : r2 == 0xBAD4 ? "FAIL" : "no result", hdword);
 
+	if (getenv("TB_DUMP")) {
+		for (uint32_t a : {0x000000u, 0x200000u, 0x280000u, 0x300000u})
+			printf("[tb] sram byte %06X: %04X %04X %04X %04X\n", a, peek(a), peek(a+2), peek(a+4), peek(a+6));
+	}
+	if (getenv("TB_DUMP")) {
+		int bad = 0;
+		for (int i = 0; i < 128; i++) {
+			uint32_t v = (peek(0x20000 + i*4) << 16) | peek(0x20002 + i*4), e = 0xD0005000u | (i*4);
+			if (v != e && bad++ < 12) printf("[tb] sector long %3d: %08X (want %08X)\n", i, v, e);
+		}
+		printf("[tb] sector: %d bad longs\n", bad);
+	}
+	bool aga = argc > 3 && !strcmp(argv[3], "aga");
+	uint32_t top1 = (peek(0x118) << 16) | peek(0x11A), top0 = (peek(0x11C) << 16) | peek(0x11E);
+	bool chip2m = top1 == 0x2BADCAFE && top0 != 0x2BADCAFE;
+	printf("[tb] chip RAM: %s (expected %s)\n", chip2m ? "2 MB" : "1 MB (mirrored)", aga ? "2 MB" : "1 MB");
+	printf("[tb] 4-word chip reads checked: %u, mismatches %u\n", top->chk48_cnt, top->chk48_err);
+	bool mem_ok = chip2m == aga && top->chk48_cnt > 1000 && top->chk48_err == 0;
+	printf("[tb] memory map %s\n", mem_ok ? "PASS" : "FAIL");
+
 	// HDMI checks
 	int saw_ok = 1, nsamp = (int)hdmi.left.size();
 	for (int i = 1; i < nsamp; i++) if ((int16_t)(hdmi.left[i] - hdmi.left[i-1]) != 1000) { saw_ok = 0; break; }
@@ -335,5 +355,5 @@ int main(int argc, char **argv)
 	if (hdmi.video_mismatch) printf("[tb] hdmi: video mismatches between pixel %llu and %llu\n", (unsigned long long)hdmi.first_mm, (unsigned long long)hdmi.last_mm);
 	printf("[tb] HDMI audio %s\n", hdmi_ok ? "PASS" : "FAIL");
 	delete top;
-	return (r0 == 0x600D && r1 == 0x0F0F && r2 == 0x1DE0 && hdmi_ok) ? 0 : 1;
+	return (r0 == 0x600D && r1 == 0x0F0F && r2 == 0x1DE0 && hdmi_ok && mem_ok) ? 0 : 1;
 }

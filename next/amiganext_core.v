@@ -10,7 +10,7 @@ module amiganext_core
 	input         reset,
 
 	// SRAM (tristate handled by the board top)
-	output [19:0] sram_a,
+	output [20:0] sram_a,
 	output [15:0] sram_dout,
 	output        sram_dout_en,
 	input  [15:0] sram_din,
@@ -45,9 +45,9 @@ module amiganext_core
 	output        osd_de,
 	output        osd_hs,
 	output        osd_vs,
-	output reg [2:0] vga_r,
-	output reg [2:0] vga_g,
-	output reg [2:0] vga_b,
+	output reg [7:0] vga_r,
+	output reg [7:0] vga_g,
+	output reg [7:0] vga_b,
 	output reg    vga_hs,
 	output reg    vga_vs,
 
@@ -86,6 +86,57 @@ wire  [2:0] chip_ipl_n;
 wire        cpu_rst_n;          // from minimig
 wire        cpu_reset_out_n;    // RESET instruction
 
+wire  [1:0] cpucfg;
+wire [47:0] chip48;          // AGA: words 1-3 of each chip RAM read
+wire  [2:0] cachecfg;
+wire  [6:0] memcfg;
+wire        bootrom;
+wire [31:0] nmi_addr;
+
+// CPU port of the SRAM controller (AGA build only)
+wire        ram_req_t, ram_ack_t, ram_fast, ram_we, ram_u_n, ram_l_n;
+wire [23:1] ram_addr;
+wire [15:0] ram_wdata, ram_rdata;
+
+`ifdef AMIGA_AGA
+localparam AGA_BUILD = 1'b1;
+
+cpu_tg68k cpu
+(
+	.clk        (clk_sys),
+	.reset_n    (cpu_rst_n),
+	.reset_out_n(cpu_reset_out_n),
+	.c1         (c1),
+	.cpucfg     (cpucfg),
+	.cachecfg   (cachecfg),
+	.fastram_en (|{memcfg[6], memcfg[5:4]}),
+	.bootrom    (bootrom),
+	.chip_addr  (cpu_addr),
+	.chip_dout  (chip_dout),
+	.chip_din   (cpu_dout),
+	.chip_as    (cpu_as_n),
+	.chip_uds   (cpu_uds_n),
+	.chip_lds   (cpu_lds_n),
+	.chip_rw    (cpu_rw),
+	.chip_dtack (chip_dtack_n),
+	.chip_ipl   (chip_ipl_n),
+	.ram_req_t  (ram_req_t),
+	.ram_ack_t  (ram_ack_t),
+	.ram_addr   (ram_addr),
+	.ram_fast   (ram_fast),
+	.ram_we     (ram_we),
+	.ram_u_n    (ram_u_n),
+	.ram_l_n    (ram_l_n),
+	.ram_wdata  (ram_wdata),
+	.ram_rdata  (ram_rdata),
+	.nmi_addr   (nmi_addr)
+);
+`else
+localparam AGA_BUILD = 1'b0;
+assign nmi_addr  = 32'd0;
+assign ram_req_t = 1'b0;
+assign {ram_addr, ram_fast, ram_we, ram_u_n, ram_l_n, ram_wdata} = 0;
+
 cpu68k cpu
 (
 	.clk        (clk_sys),
@@ -102,6 +153,7 @@ cpu68k cpu
 	.ipl_n      (chip_ipl_n),
 	.reset_out_n(cpu_reset_out_n)
 );
+`endif
 
 // ------------------------------------------------------------------ host port
 wire        io_uio, io_fpga, io_osd, io_strobe, io_wait;
@@ -159,7 +211,7 @@ minimig minimig
 	._cpu_dtack   (chip_dtack_n),
 	._cpu_reset   (cpu_rst_n),
 	._cpu_reset_in(cpu_reset_out_n),
-	.nmi_addr     (32'd0),
+	.nmi_addr     (nmi_addr),
 	.ovr          (),
 
 	// chip RAM
@@ -170,7 +222,7 @@ minimig minimig
 	._ram_ble     (_ram_ble),
 	._ram_we      (_ram_we),
 	._ram_oe      (_ram_oe),
-	.chip48       (48'd0),
+	.chip48       (chip48),
 
 	// system
 	.rst_ext      (reset),
@@ -246,11 +298,11 @@ minimig minimig
 	.toccata_aud_left (),
 	.toccata_aud_right(),
 
-	// config outputs (68000 only here)
-	.cpucfg       (),
-	.cachecfg     (),
-	.memcfg       (),
-	.bootrom      (),
+	// config outputs
+	.cpucfg       (cpucfg),
+	.cachecfg     (cachecfg),
+	.memcfg       (memcfg),
+	.bootrom      (bootrom),
 
 	// IDE (Gayle), served by the control CPU through host_ide
 	.ide_ena      (),
@@ -271,6 +323,7 @@ sram_ctrl sram
 (
 	.clk        (clk_114),
 	.c1         (c1),
+	.kick1mb    (misc[3]),
 	.chip_addr  (ram_address[22:1]),
 	.chip_u_n   (_ram_bhe),
 	.chip_l_n   (_ram_ble),
@@ -278,6 +331,16 @@ sram_ctrl sram
 	.chip_oe_n  (_ram_oe),
 	.chip_wdata (ram_data),
 	.chip_rdata (sram_rdata),
+	.chip48     (chip48),
+	.cpu_req_t  (ram_req_t),
+	.cpu_ack_t  (ram_ack_t),
+	.cpu_addr   (ram_addr),
+	.cpu_fast   (ram_fast),
+	.cpu_we     (ram_we),
+	.cpu_u_n    (ram_u_n),
+	.cpu_l_n    (ram_l_n),
+	.cpu_wdata  (ram_wdata),
+	.cpu_rdata  (ram_rdata),
 	.sram_a     (sram_a),
 	.sram_dout  (sram_dout),
 	.sram_dout_en(sram_dout_en),
@@ -353,6 +416,7 @@ host_soc #(.FW_HEX("fw.hex")) soc
 	.buttons        (btn_s2),
 	.uart_tx        (uart_tx),
 	.fdd_led        (fdd_led),
+	.aga_build      (AGA_BUILD),
 	.misc           (misc)
 );
 
@@ -402,12 +466,12 @@ osd osd
 // VGA: 31 kHz with OSD, or misc[1] = 15 kHz RGB (csync on hsync pin) for SCART
 always @(posedge clk_sys) begin
 	if (misc[1]) begin
-		{vga_r, vga_g, vga_b} <= {red[7:5], green[7:5], blue[7:5]};
+		{vga_r, vga_g, vga_b} <= {red, green, blue};
 		vga_hs <= ~(~hs_n ^ ~vs_n);   // composite sync, active low
 		vga_vs <= 1'b1;
 	end
 	else begin
-		{vga_r, vga_g, vga_b} <= {osd_rgb[23:21], osd_rgb[15:13], osd_rgb[7:5]};
+		{vga_r, vga_g, vga_b} <= osd_rgb;
 		vga_hs <= ~osd_hs;
 		vga_vs <= ~osd_vs;
 	end

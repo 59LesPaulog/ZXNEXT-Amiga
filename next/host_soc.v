@@ -54,6 +54,7 @@ module host_soc #(
 	// misc
 	output reg        uart_tx = 1,
 	input             fdd_led,
+	input             aga_build,
 	output reg  [7:0] misc = 0       // [0] scanlines, [1] VGA 50 Hz only, ...
 );
 
@@ -250,7 +251,7 @@ always @(posedge clk) begin
 				6'h07: mem_rdata_io <= {8'd0, keyb_matrix[55:32]};
 				6'h0A: mem_rdata_io <= {28'd0, ps2_dat_in, ps2_clk_in};
 				6'h0B: mem_rdata_io <= {31'd0, uart_busy};
-				6'h0D: mem_rdata_io <= {12'd0, fdd_led, buttons, 4'd0, joy_r, 2'd0, joy_l};
+				6'h0D: mem_rdata_io <= {11'd0, aga_build, fdd_led, buttons, 2'd0, joy_r, 2'd0, joy_l};
 				6'h0E: mem_rdata_io <= ms;
 				default: mem_rdata_io <= 32'd0;
 			endcase

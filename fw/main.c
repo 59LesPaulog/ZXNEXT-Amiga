@@ -11,17 +11,42 @@
 #include "ide.h"
 #include "fatfs/ff.h"
 
-#define VERSION "AmigaNext 0.2"
+#define VERSION "AmigaNext 0.3"
 
 static FATFS fs;
 static int sd_mounted;
 static uint8_t buf[512];
 static uint8_t misc_shadow;
 
+static int atoi_(const char *v)
+{
+	if (!strcmp(v, "ocs")) return 0;
+	if (!strcmp(v, "ecs")) return 8;
+	if (!strcmp(v, "aga")) return 16;
+	int n = 0;
+	while (*v >= '0' && *v <= '9') n = n * 10 + *v++ - '0';
+	return n;
+}
+
 // ------------------------------------------------------------ settings
 // /amiga/amiganext.cfg, plain text lines "key=value"
 static char kick_path[160] = "";
-static uint8_t chipset = 0x08;      // ECS (CONFIG_ECS); OCS = 0x00
+static uint8_t chipset = 0x08;      // CONFIG chipset byte: OCS 0x00, ECS 0x08, AGA 0x10
+static uint8_t chipram = 1;         // 0.5, 1, 1.5, 2 MB
+static uint8_t extram = 1;          // see extram_names
+static uint8_t cputype = 2;         // AGA build: see cpu_names
+static int aga_build;
+static int kick1mb;
+static void set_misc(void);
+
+// extra RAM in the last 1 MB of the SRAM: slow RAM at $C00000 or
+// (AGA build, TG68K) a 1 MB Zorro II fast RAM board at $200000
+static const char *extram_names[] = { "none", "512K slow", "1M slow", "1M fast" };
+static const uint8_t extram_bits[] = { 0x00, 0x04, 0x08, 0x10 };
+static const char *chipram_names[] = { "512K", "1M", "1.5M", "2M" };
+static const char *cpu_names[] = { "68000", "68010", "68020", "68020 turbo" };
+static const uint8_t cpu_bits[] = { 0x00, 0x01, 0x03 | 0x08, 0x03 | 0x0C };   // [3] turbo kick, [2] turbo chip
+static const char *chipset_name(void) { return chipset == 0x10 ? "AGA" : chipset ? "ECS" : "OCS"; }
 static uint8_t video15k = 0;
 static uint8_t hdmi_audio = 1;
 static char hd_path[2][160];
@@ -36,7 +61,10 @@ static void cfg_save(void)
 	snprintf_(line, sizeof(line), "kick=%s\n", kick_path);                f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "df0=%s\n", df[0].name);                f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "df1=%s\n", df[1].name);                f_write(&f, line, strlen(line), &n);
-	snprintf_(line, sizeof(line), "chipset=%s\n", chipset ? "ecs" : "ocs"); f_write(&f, line, strlen(line), &n);
+	snprintf_(line, sizeof(line), "chipset=%u\n", chipset);              f_write(&f, line, strlen(line), &n);
+	snprintf_(line, sizeof(line), "chipram=%u\n", chipram);              f_write(&f, line, strlen(line), &n);
+	snprintf_(line, sizeof(line), "extram=%u\n", extram);                f_write(&f, line, strlen(line), &n);
+	snprintf_(line, sizeof(line), "cpu=%u\n", cputype);                  f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "video=%s\n", video15k ? "15k" : "31k"); f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "hdmi_audio=%u\n", hdmi_audio);        f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "hd0=%s\n", hd_path[0]);                f_write(&f, line, strlen(line), &n);
@@ -62,7 +90,10 @@ static void cfg_load(char *df0, char *df1)
 			if (!strcmp(l, "kick")) strlcpy_(kick_path, v, sizeof(kick_path));
 			else if (!strcmp(l, "df0")) strlcpy_(df0, v, 160);
 			else if (!strcmp(l, "df1")) strlcpy_(df1, v, 160);
-			else if (!strcmp(l, "chipset")) chipset = strcmp(v, "ocs") ? 0x08 : 0x00;
+			else if (!strcmp(l, "chipset")) chipset = atoi_(v);
+			else if (!strcmp(l, "chipram")) chipram = atoi_(v) & 3;
+			else if (!strcmp(l, "extram")) extram = atoi_(v) & 3;
+			else if (!strcmp(l, "cpu")) cputype = atoi_(v) & 3;
 			else if (!strcmp(l, "video")) video15k = !strcmp(v, "15k");
 			else if (!strcmp(l, "hdmi_audio")) hdmi_audio = v[0] != '0';
 			else if (!strcmp(l, "hd0")) strlcpy_(hd_path[0], v, sizeof(hd_path[0]));
@@ -70,6 +101,16 @@ static void cfg_load(char *df0, char *df1)
 		}
 		if (!e) break;
 		l = e + 1;
+	}
+}
+
+// keep the settings to what this build can do
+static void cfg_sanitise(void)
+{
+	if (chipset != 0x00 && chipset != 0x08 && chipset != 0x10) chipset = 0x08;
+	if (!aga_build) {
+		if (chipset == 0x10) chipset = 0x08;
+		if (extram == 3) extram = 2;
 	}
 }
 
@@ -118,7 +159,13 @@ static int upload_kickstart(const char *name)
 	DisableIO();
 
 	int ok = 1;
-	if (size == 0x80000)                       send_file(&f, 0, 0, 0xF80000, size >> 9);
+	kick1mb = size == 0x100000;
+	set_misc();                                // $E0 mirrors $F8 unless 1 MB
+	if (kick1mb) {                             // 1 MB: first half at $E00000
+		send_file(&f, 0, 0, 0xE00000, 0x80000 >> 9);
+		send_file(&f, 0, 0, 0xF80000, 0x80000 >> 9);
+	}
+	else if (size == 0x80000)                  send_file(&f, 0, 0, 0xF80000, size >> 9);
 	else if (size == 0x8000B && keysize)       send_file(&f, romkey, keysize, 0xF80000, size >> 9);
 	else if (size == 0x40000 || (size == 0x4000B && keysize)) {
 		int k = size & 0xB ? keysize : 0;
@@ -130,7 +177,7 @@ static int upload_kickstart(const char *name)
 		send_file(&f, romkey, size == 8203 ? keysize : 0, 0xF80000, size >> 9);
 		spi_uio_cmd32_cont(UIO_MM2_WR, 0xFC0000); spi8(0); spi8(0); DisableIO();
 	}
-	else ok = 0;     // 1 MB ROMs (A1200/A4000) need the upper ROM area this port lacks
+	else ok = 0;
 	f_close(&f);
 	return ok;
 }
@@ -148,14 +195,15 @@ static int find_kickstart(void)
 
 static void set_misc(void)
 {
-	misc_shadow = (video15k ? MISC_RGB15K : 0) | (hdmi_audio ? 0 : MISC_DVI);
+	misc_shadow = (video15k ? MISC_RGB15K : 0) | (hdmi_audio ? 0 : MISC_DVI) | (kick1mb ? MISC_KICK1MB : 0);
 	MISC = misc_shadow;
 }
 
 static uint8_t hdd_config(void)
 {
 	uint8_t p0 = ide_present(0), p1 = ide_present(1);
-	return (p0 || p1) ? (0x01 | (p0 ? 0x02 : 0) | (p1 ? 0x04 : 0)) : 0;
+	// bit 5: keep IDE on Gayle with a 68020 (MiSTer's "fast IDE" is not here)
+	return 0x20 | ((p0 || p1) ? (0x01 | (p0 ? 0x02 : 0) | (p1 ? 0x04 : 0)) : 0);
 }
 
 // ------------------------------------------------------------ core control
@@ -164,8 +212,8 @@ static void apply_config(int reload_kick)
 	uint8_t rstval = SPI_CPU_HLT;
 	spi_uio_cmd8(UIO_MM2_RST, rstval);
 	spi_uio_cmd8(UIO_MM2_HDD, hdd_config());
-	spi_uio_cmd8(UIO_MM2_MEM, 0x05);           // 1 MB chip, 512 KB slow, no fast
-	spi_uio_cmd8(UIO_MM2_CPU, 0x00);           // 68000
+	spi_uio_cmd8(UIO_MM2_MEM, chipram | extram_bits[extram]);
+	spi_uio_cmd8(UIO_MM2_CPU, aga_build ? cpu_bits[cputype] : 0x00);
 	spi_uio_cmd8(UIO_MM2_CHIP, chipset);
 	spi_uio_cmd8(UIO_MM2_FLP, (1 << 2) | 0);   // 2 drives, normal speed
 
@@ -234,14 +282,14 @@ static void scan_dir(void)
 	}
 }
 
-enum { MI_DF0, MI_DF1, MI_HD0, MI_HD1, MI_EJECT, MI_KICK, MI_CHIP, MI_VGA, MI_HDMI, MI_RESET, MI_EXIT, MAIN_ITEMS };
+enum { MI_DF0, MI_DF1, MI_HD0, MI_HD1, MI_EJECT, MI_KICK, MI_CHIP, MI_CHIPRAM, MI_EXTRAM, MI_CPU, MI_VGA, MI_HDMI, MI_RESET, MI_EXIT, MAIN_ITEMS };
 
 static void draw_menu(void)
 {
 	char line[40];
 	osd_clear();
 	if (menu_mode == M_MAIN) {
-		osd_print(0, "      " VERSION, 0);
+		osd_print(0, aga_build ? "    " VERSION " AGA" : "      " VERSION, 0);
 		char it[MAIN_ITEMS][34];
 		snprintf_(it[MI_DF0], 34, "DF0: %s", df[0].status ? basename_(df[0].name) : "*empty*");
 		snprintf_(it[MI_DF1], 34, "DF1: %s", df[1].status ? basename_(df[1].name) : "*empty*");
@@ -249,7 +297,10 @@ static void draw_menu(void)
 		snprintf_(it[MI_HD1], 34, "DH1: %s", ide_present(1) ? basename_(ide_name(1)) : "*none*");
 		snprintf_(it[MI_EJECT], 34, "Eject floppies");
 		snprintf_(it[MI_KICK], 34, "Kick: %s", kick_path[0] ? basename_(kick_path) : "*none*");
-		snprintf_(it[MI_CHIP], 34, "Chipset: %s", chipset ? "ECS" : "OCS");
+		snprintf_(it[MI_CHIP], 34, "Chipset: %s", chipset_name());
+		snprintf_(it[MI_CHIPRAM], 34, "Chip RAM: %s", chipram_names[chipram]);
+		snprintf_(it[MI_EXTRAM], 34, "Extra RAM: %s", extram_names[extram]);
+		snprintf_(it[MI_CPU], 34, "CPU: %s", aga_build ? cpu_names[cputype] : "68000 (cycle exact)");
 		snprintf_(it[MI_VGA],  34, "VGA: %s", video15k ? "15 kHz RGB" : "31 kHz");
 		snprintf_(it[MI_HDMI], 34, "HDMI audio: %s", hdmi_audio ? "on" : "off (DVI)");
 		snprintf_(it[MI_RESET], 34, "Reset Amiga");
@@ -258,8 +309,7 @@ static void draw_menu(void)
 			snprintf_(line, sizeof(line), " %s", it[i]);
 			osd_print(1 + i, line, i == menu_sel);
 		}
-		osd_print(13, " Enter: pick/eject  Esc: close", 0);
-		osd_print(14, " Drive btn or Ext+Enter = menu", 0);
+		osd_print(15, " Drive btn or Ext+Enter = menu", 0);
 		if (!sd_mounted) osd_print(15, " ** No SD card / FAT32 **", 1);
 		else if (!kick_path[0]) osd_print(15, " Put kick.rom in /amiga/", 1);
 	}
@@ -324,7 +374,12 @@ static void menu_key(int k)
 			case MI_HD0: case MI_HD1: if (k == MK_ENTER) open_files(menu_sel == MI_HD0 ? T_HD0 : T_HD1); break;
 			case MI_EJECT: EjectFloppy(&df[0]); EjectFloppy(&df[1]); cfg_save(); break;
 			case MI_KICK: if (k == MK_ENTER) open_files(T_KICK); break;
-			case MI_CHIP: chipset ^= 0x08; spi_uio_cmd8(UIO_MM2_CHIP, chipset); amiga_reset(); cfg_save(); break;
+			case MI_CHIP:
+				chipset = chipset == 0x00 ? 0x08 : (chipset == 0x08 && aga_build) ? 0x10 : 0x00;
+				apply_config(0); cfg_save(); break;
+			case MI_CHIPRAM: chipram = (chipram + 1) & 3; apply_config(0); cfg_save(); break;
+			case MI_EXTRAM:  extram = (extram + 1) % (aga_build ? 4 : 3); apply_config(0); cfg_save(); break;
+			case MI_CPU:     if (aga_build) { cputype = (cputype + 1) & 3; apply_config(0); cfg_save(); } break;
 			case MI_VGA:  video15k ^= 1; set_misc(); cfg_save(); break;
 			case MI_HDMI: hdmi_audio ^= 1; set_misc(); cfg_save(); break;
 			case MI_RESET: amiga_reset(); menu_close(); return;
@@ -388,7 +443,9 @@ static void menu_key(int k)
 // ------------------------------------------------------------ main
 int main(void)
 {
-	printf_("\n" VERSION "\n");
+	aga_build = (INPUTS >> 20) & 1;
+	if (aga_build) { chipset = 0x10; chipram = 3; extram = 3; cputype = 2; }
+	printf_("\n" VERSION "%s\n", aga_build ? " AGA" : "");
 
 	// hold the Amiga while we set up
 	spi_uio_cmd8(UIO_MM2_RST, SPI_RST_USR | SPI_RST_CPU | SPI_CPU_HLT);
@@ -403,6 +460,7 @@ int main(void)
 	}
 	printf_("sd: %s\n", sd_mounted ? "mounted" : "not found");
 	if (sd_mounted) cfg_load(df0, df1);
+	cfg_sanitise();
 	set_misc();
 
 	ide_open(0, hd_path[0]);

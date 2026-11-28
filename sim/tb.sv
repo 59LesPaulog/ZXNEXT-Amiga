@@ -1,4 +1,4 @@
-// AmigaNext Verilator testbench top: the core plus a 1M x 16 async SRAM.
+// AmigaNext Verilator testbench top: the core plus a 2M x 16 async SRAM (KS3).
 // Clocks, the SD card, UART and video capture live in main.cpp.
 
 module tb
@@ -19,8 +19,10 @@ module tb
 	output        osd_hs,
 	output        osd_vs,
 
-	input  [19:0] peek_addr,
+	input  [20:0] peek_addr,
 	output [15:0] peek_data,
+	output reg [31:0] chk48_cnt = 0,   // AGA 4-word chip reads checked
+	output reg [31:0] chk48_err = 0,   // ... and mismatches
 
 	// HDMI: test audio from C++ when aud_test = 1, TMDS words out
 	input         aud_test,
@@ -32,11 +34,11 @@ module tb
 	output  [9:0] tmds2
 );
 
-wire [19:0] sram_a;
+wire [20:0] sram_a;
 wire [15:0] sram_dout, sram_din;
 wire        sram_dout_en, sram_ce_n, sram_oe_n, sram_we_n, sram_ub_n, sram_lb_n;
 
-reg [15:0] mem [0:1048575] /*verilator public*/;
+reg [15:0] mem [0:2097151] /*verilator public*/;
 
 assign sram_din  = (~sram_ce_n & ~sram_oe_n) ? mem[sram_a] : 16'hFFFF;
 assign peek_data = mem[peek_addr];
@@ -50,6 +52,50 @@ always @(posedge clk_114) begin
 		if (~sram_lb_n) mem[sram_a][ 7:0] <= sram_dout[ 7:0];
 	end
 end
+
+// check the 4-word chip reads (chip48) against the SRAM contents
+reg [20:0] b48;
+reg        rd48 = 0;
+always @(posedge clk_114) begin
+	if (core.sram.state == 4'd1) begin rd48 <= core.sram.chip_rd; b48 <= sram_a; end
+	if (core.sram.state == 4'd14 && rd48) begin
+		chk48_cnt <= chk48_cnt + 1;
+		if (core.sram.w0 != mem[b48] ||
+		    core.sram.w1 != mem[{b48[20:2], b48[1:0] + 2'd1}] ||
+		    core.sram.w2 != mem[{b48[20:2], b48[1:0] + 2'd2}] ||
+		    core.sram.w3 != mem[{b48[20:2], b48[1:0] + 2'd3}])
+			chk48_err <= chk48_err + 1;
+	end
+end
+
+`ifdef TB_CPUTRACE
+reg as_d = 1, rst_d = 0, win = 0; integer ntr = 0, nwin = 0;
+always @(posedge clk_sys) begin
+	as_d <= core.cpu_as_n;
+	if (as_d & ~core.cpu_as_n && ntr < 40) begin
+		ntr <= ntr + 1;
+		$display("[cpu] %06X %s", {core.cpu_addr, 1'b0}, core.cpu_rw ? "rd" : "wr");
+	end
+	if (~as_d & core.cpu_as_n && ntr < 40) $display("[cpu]   data in %04X out %04X", core.chip_dout, core.cpu_dout);
+	if (~as_d & core.cpu_as_n && ({core.cpu_addr,1'b0} >= 24'h0201F0 && {core.cpu_addr,1'b0} < 24'h020200 || {core.cpu_addr,1'b0} < 24'h020008 && {core.cpu_addr,1'b0} >= 24'h020000 || {core.cpu_addr[23:8],8'h00} == 24'hDA2000))
+		$display("[cpu] %06X %s in %04X out %04X tg %04X d1 %08X", {core.cpu_addr, 1'b0}, core.cpu_rw ? "rd" : "wr", core.chip_dout, core.cpu_dout
+`ifdef AMIGA_AGA
+		, core.cpu.chipdout_i, core.cpu.cpu.regfile[1]
+`else
+		, 16'd0, 32'd0
+`endif
+		);
+`ifdef AMIGA_AGA
+	if (core.cpu.cpu.regfile[1] == 32'd3 && {core.cpu_addr,1'b0} == 24'hDA2000) win <= 1;
+	if (win && nwin < 60) begin
+		if (~as_d & core.cpu_as_n) begin nwin <= nwin + 1; $display("[win] chip %06X rw %d d1 %08X ipl %d", {core.cpu_addr,1'b0}, core.cpu_rw, core.cpu.cpu.regfile[1], core.chip_ipl_n); end
+		if (core.cpu.ramready) begin nwin <= nwin + 1; $display("[win] ram  %06X we %d data %04X d1 %08X", {core.cpu.ram_addr,1'b0}, core.cpu.ram_we, core.cpu.ramdat, core.cpu.cpu.regfile[1]); end
+	end
+`endif
+	rst_d <= core.cpu_rst_n;
+	if (rst_d != core.cpu_rst_n) $display("[cpu] reset_n -> %d (as %d)", core.cpu_rst_n, core.cpu_as_n);
+end
+`endif
 
 amiganext_core core
 (

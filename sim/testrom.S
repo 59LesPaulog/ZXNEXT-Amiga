@@ -1,7 +1,7 @@
 // AmigaNext simulation test ROM (512 KB, mapped at $F80000)
 // Checks the 68000, the CIA overlay switch, chip/slow RAM through the
 // SRAM controller and a DF0 track read via disk DMA + firmware MFM, then shows the result as the background colour:
-//   green = all passed, red = chip RAM, blue = slow RAM, orange = floppy,
+//   green = all passed, red = chip RAM, blue = slow/fast RAM, orange = floppy,
 //   purple = hard disk.  Results for the testbench: $100 = $600D (RAM ok),
 //   $104 = $0F0F (floppy ok), $106 = $1DE0 (hard disk ok).
 // (Written for LLVM's M68k assembler, which accepts a limited syntax.)
@@ -50,22 +50,51 @@ check:	move.l	(%a0)+, %d2
 	cmp.b	%d3, %d2
 	bne	chipfail
 
-	// slow RAM at $C00000
+	// extra RAM: a 1 MB Zorro II fast RAM board (AGA build) or slow RAM
+	lea	0xE80000, %a3
+	move.w	(%a3), %d0
+	and.w	#0xF000, %d0
+	move.w	#0xE000, %d1
+	cmp.w	%d1, %d0                // er_Type: Zorro II memory board?
+	bne	slowram
+	move.b	#0x20, 0x48(%a3)        // configure at $200000
+	lea	0x200000, %a3
+	lea	0x2FFFFC, %a4
+	bra	xram
+slowram:
 	lea	0xC00000, %a3
 	lea	0xC7FFFC, %a4
-	move.l	#0xA5A55A5A, %d5
+xram:	move.l	#0xA5A55A5A, %d5
 	move.l	#0x0BADBEEF, %d6
 	move.l	%d5, (%a3)
 	move.l	%d6, (%a4)
+	move.b	#0x3C, 3(%a3)
 	move.l	(%a3), %d2
-	cmp.l	%d2, %d5
+	and.l	#0xFFFFFF00, %d2
+	move.l	#0xA5A55A00, %d1
+	cmp.l	%d1, %d2
+	bne	slowfail
+	move.b	3(%a3), %d2
+	move.b	#0x3C, %d1
+	cmp.b	%d1, %d2
 	bne	slowfail
 	move.l	(%a4), %d2
 	cmp.l	%d2, %d6
 	bne	slowfail
-	move.l	(%a2), %d2              // chip RAM must not alias slow RAM
+	move.l	(%a2), %d2              // chip RAM must not alias the extra RAM
 	cmp.l	%d2, %d4
 	bne	slowfail
+	lea	0x1FFFF0, %a3           // top of chip RAM: 2 MB, or a mirror of 1 MB
+	move.l	#0x2BADCAFE, %d5
+	move.l	%d5, (%a3)
+	move.l	(%a3), %d2
+	cmp.l	%d2, %d5
+	bne	chipfail
+	lea	0x100, %a6
+	move.l	%d2, 0x18(%a6)          // $118: for the testbench
+	lea	0xFFFF0, %a3
+	move.l	(%a3), %d2
+	move.l	%d2, 0x1C(%a6)          // $11C: $0FFFF0 (equal when chip RAM is 1 MB)
 
 	// ---- floppy: read DF0 track 0 with disk DMA, decode sector 0
 	lea	0x100, %a6

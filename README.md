@@ -1,33 +1,42 @@
-# AmigaNext: Amiga 500 core for the ZX Spectrum Next KS3
+# AmigaNext: Amiga cores for the ZX Spectrum Next KS3
 
-A port of MiSTer's Minimig (Amiga) core to the ZX Spectrum Next Issue 3
-(KS3, Xilinx Artix-7 XC7A35T).
+A port of MiSTer's Minimig (Amiga) core to the ZX Spectrum Next KS3 (board
+Issue 5: Xilinx Artix-7 XC7A35T, 4 MB SRAM, 24-bit VGA DAC). Two cores come
+from the same source:
 
-**Status: untested on hardware.** The whole system has been simulated (68000,
+- **AmigaNext** (A500): cycle-exact 68000 (fx68k), OCS/ECS. Ready to build.
+- **AmigaNext AGA** (A1200): 68020 (TG68K), AGA, 2 MB chip + 1 MB fast RAM.
+  Work in progress: boots in simulation, one hard-disk bug still open.
+
+Only one CPU fits in the XC7A35T next to the chipset, so the two machines
+are separate cores; install both in different flash slots.
+
+**Status: untested on hardware.** The whole A500 system is simulated (68000,
 chipset, SRAM controller, control firmware, SD card, floppy DMA, IDE hard
-disk, HDMI video and audio), and it passes the simulation test. It has not yet been through Vivado or onto a
-real KS3. Expect a first-build round of fixes; see *Known risks* below.
+disk, HDMI video and audio) and passes. It has not yet been through Vivado
+or onto a real KS3. Expect a first-build round of fixes; see *Known risks*.
 
 ## What you get
 
 | | |
 |---|---|
 | Machine | Amiga 500: 68000 at 7.09 MHz, OCS or ECS chipset (switchable) |
-| Memory | 1 MB chip RAM + 512 KB slow RAM, Kickstart in the Next's 2 MB SRAM |
-| Kickstart | 256 KB / 512 KB ROM files (1.2, 1.3, 2.04, 3.1 for A500/A600), Amiga Forever encrypted ROMs with `rom.key` |
+| Memory | 512 KB to 2 MB chip RAM, up to 1 MB slow RAM (default 1 MB + 512 KB), Kickstart, all in the KS3's 4 MB SRAM |
+| Kickstart | 256 KB / 512 KB / 1 MB ROM files (1.2, 1.3, 2.04, 3.1, 3.2...), Amiga Forever encrypted ROMs with `rom.key` |
 | Floppy | DF0 and DF1 from `.adf` files, read and write |
 | Hard disk | DH0 and DH1 from `.hdf` files on the A600/A1200-style Gayle IDE controller, read and write; images with or without an RDB |
-| Video | HDMI and VGA with OSD (31 kHz); optional 15 kHz RGB on the VGA pins for SCART |
+| Video | HDMI and VGA (24-bit colour on the KS3 DAC) with OSD (31 kHz); optional 15 kHz RGB on the VGA pins for SCART |
 | Audio | Paula stereo over HDMI (48 kHz) and on the Next's audio outputs |
 | Input | PS/2 keyboard, PS/2 mouse (on the second PS/2 channel, needs a splitter), Next membrane keyboard, both joystick ports |
 
-Not included (no room or no hardware): AGA, 68020/030, fast RAM, CD-ROM
-images, CD32/CDTV, Toccata, RTG.
+Not included (no room or no hardware): 68030, Zorro III RAM, CD-ROM
+images, CD32/CDTV, Toccata, RTG. AGA and the 68020 are in the AGA core.
 
 ## SD card layout
 
 ```
-/machines/amiga/core3.bit   the core (see "Installing")
+/machines/amiga/core.bit    the core (see "Installing")
+/machines/amiga/core.cfg    one line: name=Amiga 500
 /amiga/kick.rom             your Kickstart ROM (not supplied)
 /amiga/rom.key              only for Amiga Forever encrypted ROMs
 /amiga/*.adf                floppy images (subfolders are fine)
@@ -44,7 +53,10 @@ you last picked in the menu.
 - **Menu:** F12 on a PS/2 keyboard, the Next's **Drive** button, or
   **Extend + Enter** on the membrane. Arrow keys and Enter to navigate, Esc to close.
 - Menu items: insert DF0/DF1, pick DH0/DH1 hard disks, eject floppies, pick
-  Kickstart, OCS/ECS, VGA 31 kHz or 15 kHz, HDMI audio on/off, reset.
+  Kickstart, chipset (OCS/ECS, plus AGA on the AGA core), chip RAM size,
+  extra RAM (slow RAM, or 1 MB fast RAM on the AGA core), CPU (AGA core:
+  68000 / 68010 / 68020 / 68020 turbo), VGA 31 kHz or 15 kHz, HDMI audio, reset.
+  Memory, CPU and chipset changes reset the Amiga.
   Backspace on a drive line removes that disk. Changing a hard disk resets the Amiga.
 - **NMI button** (or a short press of **Reset**): reset the Amiga.
 - **Hold Reset for 2 seconds:** reboot the FPGA back to NextZXOS.
@@ -83,48 +95,66 @@ The video timing is the Amiga's own 31 kHz progressive picture (908 x 625 at
 than claiming 576p. If a TV refuses the signal, turn **HDMI audio off** in
 the menu: that sends plain DVI, which some displays are more relaxed about.
 
-## Building
+## Building (Windows)
 
-### 1. Firmware (optional: a prebuilt `fw/fw.hex` is included)
+You need **Vivado** (free edition, Artix-7 device support only) and its free
+**Basic Tier** licence; newer Vivado versions refuse to start without it.
+
+1. Unzip AmigaNext somewhere with a short path and no spaces, for example
+   `C:\amiganext`.
+2. Open **Vivado 2026.x Tcl Shell** from the Start menu (it has Vivado on the
+   PATH) and run:
+
+   ```
+   cd C:/amiganext/vivado
+   vivado -mode batch -source build.tcl
+   ```
+
+   Or double-click `vivado\build_windows.bat`, which builds both cores
+   (the AGA one is still work in progress).
+3. It takes roughly 20 to 40 minutes. At the end it prints
+   `AmigaNext: worst setup slack ...` and writes
+   `vivado\build\amiganext.bit`. Timing, utilisation and DRC reports are in
+   the same folder; **send me `build\utilization.rpt`, `build\timing.rpt`
+   and the console output if anything fails or the slack is negative.**
+
+The firmware is prebuilt (`fw/fw.hex`); rebuilding it needs clang and
+ld.lld (`cd fw && make`). On Linux the same `vivado -mode batch -source
+build.tcl` works; `-tclargs aga` builds the AGA core into `build_aga/`.
+
+### Simulation (optional, Linux)
 
 ```
-cd fw && make          # needs clang + ld.lld (LLVM 15 or newer)
+sim/build.sh           # A500 core: needs verilator (pip install verilator), clang, g++
+AGA=1 sim/build.sh     # AGA core: also needs pip install pyghdl (TG68K VHDL -> Verilog)
 ```
 
-### 2. FPGA
-
-```
-cd vivado
-vivado -mode batch -source build.tcl
-```
-
-Vivado 2020.2 or newer; the free edition supports the XC7A35T. Output:
-`vivado/build/amiganext.bit`, plus timing and utilisation reports.
-
-### 3. Simulation (optional)
-
-```
-sim/build.sh           # needs verilator (pip install verilator), clang, g++
-```
-
-This builds the firmware and a small 68000 test ROM, makes a FAT32 SD
-image with that ROM as `kick.rom`, a test `.adf` and a test `.hdf`, then
-simulates the core booting. The test ROM checks chip RAM, slow RAM, the
-overlay switch, a DF0 track read through disk DMA and a sector read from
-DH0 through Gayle IDE; the result shows as green on screen. The testbench
-also decodes the HDMI stream like a TV would: TMDS/TERC4 symbols, guard
-bands, packet ECC, the audio clock regeneration values, a 48 kHz test tone
-and every video pixel. `sim/build/frame.ppm` is the captured frame.
-
-`tools/lint.sh` elaborates the design with yosys as a quick check.
+This builds the firmware and a small 68000 test ROM, makes a FAT32 SD image
+with that ROM as `kick.rom`, a test `.adf` and a test `.hdf`, then simulates
+the core booting. The test ROM checks chip RAM (2 MB on the AGA core), slow
+RAM or autoconfigured fast RAM, the overlay switch, a DF0 track read through
+disk DMA and a sector read from DH0 through Gayle IDE; the result shows as
+green on screen. The testbench also checks every 4-word chip RAM read
+against the SRAM, and decodes the HDMI stream like a TV would (TMDS/TERC4,
+packet ECC, audio clock regeneration, a 48 kHz test tone, every pixel).
 
 ## Installing on the KS3
 
-Copy the bitstream to the SD card as `/machines/amiga/core3.bit` and start
-it the way your NextZXOS version loads extra cores. KS2 boards used
-`core2.bit` for Issue 4; **check the KS3 documentation for the exact file
-name and core slot**, because I could not confirm it. The design does not
-fit the KS2's XC7A15T.
+The Next keeps extra cores in flash slots 8 to 31 and installs them from
+`/machines/<name>/core.bit` with its Extra Cores updater:
+
+1. On the SD card create `/machines/amiga/` and copy
+   `vivado\build\amiganext.bit` there as **`core.bit`**.
+2. In the same folder create `core.cfg` containing the line
+   `name=Amiga 500`.
+3. Put your Kickstart in `/amiga/kick.rom` (and any `.adf` / `.hdf` files in `/amiga/`).
+4. Hard reset the Next while holding **C**. The Extra Cores module starts;
+   press **SPACE**, pick the Amiga core and a free slot, and let it write the
+   flash. Then start it from the same menu.
+5. Rebuilt the core? Copy the new `core.bit` over the old one; the updater
+   marks the slot with `*` and offers to upgrade it.
+
+Inside the core, **hold Reset for 2 seconds** to go back to NextZXOS.
 
 ## How it is put together
 
@@ -132,11 +162,13 @@ fit the KS2's XC7A15T.
 rtl/minimig/   MiSTer Minimig chipset (pinned to the version MiSTeX builds in
                Vivado, with MiSTeX's Vivado fixes), unmodified otherwise
 rtl/fx68k/     fx68k 68000 core
+rtl/tg68k/     TG68K 68000/68020 core (VHDL)
 next/          Next-specific parts written for this port:
   amiganext_top.v   board pins, clocks, HDMI serialisers, reboot-to-Next
   amiganext_core.v  CPU + chipset + memory + video + control CPU
-  sram_ctrl.v       2 MB async SRAM in place of MiSTer's SDRAM controller
-  cpu68k.v          fx68k wired straight to the chip bus (68000 only)
+  sram_ctrl.v       4 MB async SRAM in place of MiSTer's SDRAM controller
+  cpu68k.v          fx68k wired straight to the chip bus (A500 core)
+  cpu_tg68k.v       TG68K 68020, fast RAM and turbo (AGA core, from MiSTer's cpu_wrapper)
   host_soc.v        PicoRV32 control CPU, replaces MiSTer's ARM side
   linedoubler.v     15 kHz to 31 kHz
   hdmi/hdmi_tx.sv   HDMI transmitter with audio (packets from hdl-util/hdmi)
@@ -157,16 +189,19 @@ processor, so a PicoRV32 RISC-V CPU in the FPGA runs firmware that does
 those jobs over the same host port. The floppy and hard disk code are
 ports of MiSTer's `minimig_fdd.cpp` and `ide.cpp`.
 
-Memory map in the SRAM: chip RAM at 0 to 1 MB, slow RAM at 1 to 1.5 MB,
-Kickstart at 1.5 to 2 MB. The SRAM controller runs at 113.5 MHz with the same
-16-step cycle as MiSTer's SDRAM controller, so the chipset sees the same timing.
+Memory map in the 4 MB SRAM: chip RAM 0-2 MB, Kickstart 2-3 MB (a 1 MB ROM
+fills it; a 512 KB ROM is mirrored at $E0), slow RAM or fast RAM 3-4 MB. The
+SRAM controller runs at 113.5 MHz with the same 16-step cycle as MiSTer's
+SDRAM controller: a 4-word chip read (needed by AGA) in steps 0-13 and a CPU
+slot (fast RAM, turbo Kickstart/chip) in steps 12-15.
 
 ## Known risks for the first hardware build
 
-1. **Pin assignments** come from the Issue 4 (KS2) board. The KS3 uses the
-   same CSG324 package, but its upgraded VGA output may use different or extra
-   pins. Check `vivado/amiganext_ks3.xdc` against KS3 documentation.
-2. **Core file name and slot** on KS3 (`core3.bit` is a guess).
+1. **Pins** come from the SpecNext team's own Issue 5 files
+   (`zxnext_pins_issue5.xdc`), so they should be right; the VGA uses the
+   same double-data-rate scheme as the Next core for the ADV7125 DAC.
+2. **The 50 MHz clock**: the Next's own constraints over-constrain it; this
+   core assumes a 50 MHz oscillator, as the Next core does.
 3. **HDMI** uses the Amiga's own 31 kHz timing (908 x 625 at 28.375 MHz,
    50 Hz). Most TVs accept it, but some may not. VGA is the safest first test;
    try HDMI audio off (DVI) if a TV shows nothing.
@@ -179,10 +214,10 @@ Kickstart at 1.5 to 2 MB. The SRAM controller runs at 113.5 MHz with the same
 Minimig, fx68k, the OSD, the floppy and IDE code and this port are GPL-3.0
 (see `LICENSE`). The HDMI packet modules in `next/hdmi/` are MIT (hdl-util/hdmi,
 Sameer Puri, `next/hdmi/LICENSE-MIT`). PicoRV32 is ISC, FatFs uses its own BSD-style licence
-(`fw/fatfs/LICENSE.txt`). The board pin locations were taken from BeebFpga's
-Spectrum Next constraints. No Kickstart ROMs are included.
+(`fw/fatfs/LICENSE.txt`). The board pin locations were taken from the ZX Spectrum
+Next project's Issue 5 constraints (GPL-3.0). No Kickstart ROMs are included.
 
 Credits: Minimig by Dennis van Weeren, Jakub Bednarski, Tobias Gubener, Rok
 Krajnc, A.M. Robinson and others; MiSTer port by Alexey Melnikov (Sorgelig);
-fx68k by Jorge Cwik; MiSTeX Vivado fixes by the MiSTeX developers; PicoRV32
+fx68k by Jorge Cwik; TG68K by Tobias Gubener; MiSTeX Vivado fixes by the MiSTeX developers; PicoRV32
 by Claire Wolf; FatFs by ChaN; HDMI packets by Sameer Puri (hdl-util).

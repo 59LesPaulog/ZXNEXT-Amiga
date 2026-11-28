@@ -1,5 +1,7 @@
 // AmigaNext - Amiga 500 (Minimig, from MiSTer) for the ZX Spectrum Next
-// Top level for the Issue 4 board family (KS2 XC7A15T / KS3 XC7A35T, CSG324).
+// Top level for the board Issue 5 (KS3: XC7A35T-CSG324, 4 MB SRAM, 8-bit
+// per channel VGA via ADV7125 + 74ALVC574).  Pinout from the SpecNext
+// zxnext_top_issue5.vhd / zxnext_pins_issue5.xdc.
 //
 //   68000 (fx68k) at 7.09 MHz, OCS/ECS chipset
 //   1 MB chip RAM + 512 KB slow RAM + 512 KB Kickstart in the 2 MB SRAM
@@ -14,7 +16,7 @@ module amiganext_top
 	input         clock_50_i,
 
 	// SRAM
-	output [19:0] ram_addr_o,
+	output [20:0] ram_addr_o,
 	inout  [15:0] ram_data_io,
 	output        ram_cs_n_o,
 	output        ram_oe_n_o,
@@ -55,11 +57,13 @@ module amiganext_top
 	output        joysel_o,
 
 	// video
-	output  [2:0] rgb_r_o,
-	output  [2:0] rgb_g_o,
-	output  [2:0] rgb_b_o,
+	output  [3:0] rgb_r_o,          // DDR: bit n on rise, bit n+4 on fall
+	output  [3:0] rgb_g_o,
+	output  [3:0] rgb_b_o,
 	output        hsync_o,
 	output        vsync_o,
+	output        vgaclk_o,         // ADV7125 clock (upper 4 bits)
+	output        vgaclkn_o,        // 74ALVC574 clock (lower 4 bits)
 	output  [3:0] hdmi_p_o,
 	output  [3:0] hdmi_n_o,
 
@@ -83,7 +87,7 @@ assign bus_int_n_o  = 1'b1;
 assign flash_cs_n_o = 1'b1;
 
 // ------------------------------------------------------------------ clocks
-wire clk_sys, clk_114, clk_tmds, locked;
+wire clk_sys, clk_114, clk_tmds, clk_ph, locked;
 
 clocks clocks
 (
@@ -91,6 +95,7 @@ clocks clocks
 	.clk_sys (clk_sys),
 	.clk_114 (clk_114),
 	.clk_tmds(clk_tmds),
+	.clk_ph  (clk_ph),
 	.locked  (locked)
 );
 
@@ -107,6 +112,8 @@ wire        osd_de, osd_hs, osd_vs;
 wire  [7:0] misc;
 wire [15:0] pcm_l, pcm_r;
 wire        pcm_ce;
+wire  [7:0] vga_r, vga_g, vga_b;
+wire        vga_hs, vga_vs;
 
 assign ram_data_io = sram_dout_en ? sram_dout : 16'hZZZZ;
 assign ps2_clk_io  = ps2_clk_low[0] ? 1'b0 : 1'bz;
@@ -146,11 +153,11 @@ amiganext_core core
 	.osd_de      (osd_de),
 	.osd_hs      (osd_hs),
 	.osd_vs      (osd_vs),
-	.vga_r       (rgb_r_o),
-	.vga_g       (rgb_g_o),
-	.vga_b       (rgb_b_o),
-	.vga_hs      (hsync_o),
-	.vga_vs      (vsync_o),
+	.vga_r       (vga_r),
+	.vga_g       (vga_g),
+	.vga_b       (vga_b),
+	.vga_hs      (vga_hs),
+	.vga_vs      (vga_vs),
 	.audio_l     (audioext_l_o),
 	.audio_r     (audioext_r_o),
 	.pcm_l       (pcm_l),
@@ -158,6 +165,46 @@ amiganext_core core
 	.pcm_ce      (pcm_ce),
 	.misc        (misc)
 );
+
+// ------------------------------------------------------------------ VGA (Issue 5)
+// As the Next core does it: colour leaves through ODDRs on a clock ~3 ns
+// behind clk_sys (ADV7125 hold time), low nibble on the rising edge and
+// high nibble on the falling edge.  vgaclkn (rising at the clk_sys fall)
+// latches the low nibble into the '574, vgaclk (rising with clk_sys) clocks
+// the high nibble plus the '574 output into the ADV7125.  Syncs get one
+// extra clock for the ADV7125 pipeline.
+reg [23:0] rgb_fall;
+reg  [1:0] hs_d = 2'b11, vs_d = 2'b11;
+reg        rst_fall = 1;
+
+always @(negedge clk_sys) begin
+	rgb_fall <= {vga_r, vga_g, vga_b};
+	rst_fall <= reset;
+end
+
+always @(posedge clk_sys) begin
+	hs_d <= {hs_d[0], vga_hs};
+	vs_d <= {vs_d[0], vga_vs};
+end
+
+ODDR #(.DDR_CLK_EDGE("SAME_EDGE"), .INIT(1'b1), .SRTYPE("SYNC")) oddr_vgaclk
+	(.Q(vgaclk_o),  .C(clk_sys), .CE(1'b1), .D1(1'b1), .D2(1'b0), .R(1'b0), .S(reset));
+ODDR #(.DDR_CLK_EDGE("SAME_EDGE"), .INIT(1'b1), .SRTYPE("SYNC")) oddr_vgaclkn
+	(.Q(vgaclkn_o), .C(clk_sys), .CE(1'b1), .D1(1'b0), .D2(1'b1), .R(1'b0), .S(reset));
+ODDR #(.DDR_CLK_EDGE("SAME_EDGE"), .INIT(1'b1), .SRTYPE("SYNC")) oddr_hs
+	(.Q(hsync_o),   .C(clk_sys), .CE(1'b1), .D1(hs_d[1]), .D2(hs_d[1]), .R(1'b0), .S(reset));
+ODDR #(.DDR_CLK_EDGE("SAME_EDGE"), .INIT(1'b1), .SRTYPE("SYNC")) oddr_vs
+	(.Q(vsync_o),   .C(clk_sys), .CE(1'b1), .D1(vs_d[1]), .D2(vs_d[1]), .R(1'b0), .S(reset));
+
+genvar gi;
+generate for (gi = 0; gi < 4; gi = gi + 1) begin : vga_bits
+	ODDR #(.DDR_CLK_EDGE("SAME_EDGE"), .INIT(1'b0), .SRTYPE("SYNC")) r
+		(.Q(rgb_r_o[gi]), .C(clk_ph), .CE(1'b1), .D1(rgb_fall[16+gi]), .D2(rgb_fall[20+gi]), .R(rst_fall), .S(1'b0));
+	ODDR #(.DDR_CLK_EDGE("SAME_EDGE"), .INIT(1'b0), .SRTYPE("SYNC")) g
+		(.Q(rgb_g_o[gi]), .C(clk_ph), .CE(1'b1), .D1(rgb_fall[ 8+gi]), .D2(rgb_fall[12+gi]), .R(rst_fall), .S(1'b0));
+	ODDR #(.DDR_CLK_EDGE("SAME_EDGE"), .INIT(1'b0), .SRTYPE("SYNC")) b
+		(.Q(rgb_b_o[gi]), .C(clk_ph), .CE(1'b1), .D1(rgb_fall[ 0+gi]), .D2(rgb_fall[ 4+gi]), .R(rst_fall), .S(1'b0));
+end endgenerate
 
 // ------------------------------------------------------------------ HDMI (video + audio)
 hdmi_out hdmi
