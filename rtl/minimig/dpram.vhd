@@ -4,7 +4,6 @@
 LIBRARY ieee;
 USE ieee.std_logic_1164.all;
 USE ieee.numeric_std.all;
-USE std.textio.all;
 
 entity dpram is
 	generic (
@@ -40,30 +39,9 @@ type	 ram_t		  is array(0 to numwords - 1) of word_t;
 
 signal   write_enable : std_logic;
 
-function InitRamFromFile (ramfilename : in string) return ram_t is
-	file ramfile	     : text is in ramfilename;
-	variable ramfileline : line;
-	variable ram_name	 : ram_t;
-	variable bitvec      : word_t;
-begin
-	for i in ram_t'range loop
-		readline (ramfile, ramfileline);
-		hread    (ramfileline, bitvec);
-		ram_name(i) := to_stdlogicvector(bitvec);
-	end loop;
-	return ram_name;
-end function;
-
-function init_from_file_or_zeroes(ramfile : string) return ram_t is
-begin
-	if ramfile = " " then
-		return (others => (others => '0'));
-	else
-		return InitRamFromFile(ramfile) ;
-	end if;
-end;
-
-shared variable  ram                : ram_t := init_from_file_or_zeroes(mem_init_file);
+-- AmigaNext: no init file support (unused here; Vivado rejects hread on
+-- std_logic_vector in VHDL-93)
+shared variable  ram                : ram_t := (others => (others => '0'));
 attribute        ram_style          : string;
 attribute        ram_style of ram   : variable is "block";
 
