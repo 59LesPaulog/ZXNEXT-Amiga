@@ -206,6 +206,11 @@ static uint8_t memb_sent[56];          // the code sent for each key while held
 static void membrane_poll(void)
 {
 	uint64_t m = KEYB_LO | ((uint64_t)KEYB_HI << 32);
+	// a floating or misread matrix shows lots of keys at once; never pass
+	// that on (it could hold Ctrl + both Amiga keys = keyboard reset)
+	int n = 0;
+	for (uint64_t t = m; t; t &= t - 1) n++;
+	if (n > 8) m = 0;
 	uint64_t ch = m ^ memb_prev;
 	if (!ch) return;
 	int extend = (m >> K(0,5)) & 1;

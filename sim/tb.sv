@@ -97,6 +97,37 @@ always @(posedge clk_sys) begin
 end
 `endif
 
+`ifdef TB_PCSAMPLE
+reg [21:0] pcs = 0;
+always @(posedge clk_sys) begin
+	pcs <= pcs + 1;
+	if (pcs == 0) $display("[pc] %06X as %d rw %d ipl %d intena %04X intreq %04X", {core.cpu_addr,1'b0}, core.cpu_as_n, core.cpu_rw, core.chip_ipl_n,
+		core.minimig.PAULA1.pi1.intena, core.minimig.PAULA1.pi1.intreq);
+end
+`endif
+
+`ifdef TB_BPL
+reg [21:0] bs = 0; integer nbpl = 0, nwr = 0;
+always @(posedge clk_sys) begin
+	bs <= bs + 1;
+	if (core.minimig.AGNUS1.dma_bpl) nbpl <= nbpl + 1;
+	if (core.minimig.DENISE1.reg_address_in[8:1] == 8'h88 && core.minimig.DENISE1.clk7_en) begin
+		nwr <= nwr + 1;
+		if (nwr >= 10000 && nwr < 10016) $display("[bpl] BPL1DAT %04X ramdata_in %04X last rd addr %06X rd %d st %0d oe_n %d addr %06X",
+			core.minimig.DENISE1.data_in, core.ramdata_in, {b48,1'b0}, rd48, core.sram.state, core._ram_oe, {core.ram_address,1'b0});
+	end
+	if (bs == 0) begin
+		$display("[bpl] dmacon %04X agnus.bplcon0 %02X bpl dma cycles %0d  denise.bplcon0 %04X l_bpu %0d  bpl1dat writes %0d  mem[20000] %04X",
+			core.minimig.AGNUS1.dmacon, core.minimig.AGNUS1.bpd1.bplcon0, nbpl,
+			core.minimig.DENISE1.bplcon0, core.minimig.DENISE1.l_bpu, nwr, mem[21'h10000]);
+		nbpl <= 0; nwr <= 0;
+		$display("[cop] lc1 %06X state %0d ir1 %04X ir2 %04X addr %06X bpl1pt %06X", {core.minimig.AGNUS1.cp1.cop1lch, core.minimig.AGNUS1.cp1.cop1lcl, 1'b0},
+			core.minimig.AGNUS1.cp1.copper_state, {core.minimig.AGNUS1.cp1.ir1,1'b0}, core.minimig.AGNUS1.cp1.ir2, {core.minimig.AGNUS1.cp1.address_out,1'b0},
+			{core.minimig.AGNUS1.bpd1.bplpth[0], core.minimig.AGNUS1.bpd1.bplptl[0], 1'b0});
+	end
+end
+`endif
+
 amiganext_core core
 (
 	.clk_sys     (clk_sys),

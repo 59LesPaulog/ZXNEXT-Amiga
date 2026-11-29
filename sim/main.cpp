@@ -306,6 +306,10 @@ int main(int argc, char **argv)
 			if (r0 == 0xBAD1 || r0 == 0xBAD2) break;
 			if (r1 == 0xBAD3 || r2 == 0x1DE0 || r2 == 0xBAD4) { flop_done = true; if (frames_at_pass < 0) frames_at_pass = video.frames; }
 			if (flop_done && video.frames >= frames_at_pass + 2) break;
+			if (getenv("TB_FRAMES") && (ms % 250) == 0) {
+				char fn[64]; snprintf(fn, sizeof(fn), "frame_%05d.ppm", ms); video.save(fn);
+				printf("[tb] %d ms centre #%06X\n", ms, video.centre());
+			}
 		}
 	}
 

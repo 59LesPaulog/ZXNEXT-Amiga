@@ -352,11 +352,8 @@ sram_ctrl sram
 	.sram_lb_n  (sram_lb_n)
 );
 
-// bring read data back into clk_sys (same MMCM, 4:1 related, data held
-// stable from SRAM state 5 to the next state 5)
-reg [15:0] sram_rdata_s;
-always @(posedge clk_sys) sram_rdata_s <= sram_rdata;
-assign ramdata_in = sram_rdata_s;
+// straight into the chipset, as MiSTer feeds chipRD (same MMCM, 4:1)
+assign ramdata_in = sram_rdata;
 
 // ------------------------------------------------------------------ inputs
 wire [55:0] keyb_matrix;

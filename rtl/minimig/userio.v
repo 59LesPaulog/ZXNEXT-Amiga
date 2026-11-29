@@ -242,9 +242,9 @@ end
 // port 1 automatic mouse/joystick switch
 always @ (posedge clk) begin
 	//when left mouse button pushed, switch to mouse (default)
-	if (!_mleft || reset) joy1enable = 0;
+	if (!_mleft || reset) joy1enable <= 0;
 	//when joystick 1 fire pushed, switch to joystick
-	else if (!_sjoy1[4]) joy1enable = 1;
+	else if (!_sjoy1[4]) joy1enable <= 1;
 end
 
 // Port 1

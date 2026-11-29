@@ -113,9 +113,15 @@ wire  [7:0] misc;
 wire [15:0] pcm_l, pcm_r;
 wire        pcm_ce;
 wire  [7:0] vga_r, vga_g, vga_b;
+wire  [7:0] keyb_row_n;
 wire        vga_hs, vga_vs;
 
 assign ram_data_io = sram_dout_en ? sram_dout : 16'hZZZZ;
+// membrane rows are open drain, as on the Next core (0 or Z, board pull-ups)
+genvar ri;
+generate for (ri = 0; ri < 8; ri = ri + 1) begin : krow
+	assign keyb_row_o[ri] = keyb_row_n[ri] ? 1'bz : 1'b0;
+end endgenerate
 assign ps2_clk_io  = ps2_clk_low[0] ? 1'b0 : 1'bz;
 assign ps2_data_io = ps2_dat_low[0] ? 1'b0 : 1'bz;
 assign ps2_pin6_io = ps2_clk_low[1] ? 1'b0 : 1'bz;
@@ -143,7 +149,7 @@ amiganext_core core
 	.ps2_dat_in  ({ps2_pin2_io, ps2_data_io}),
 	.ps2_clk_low (ps2_clk_low),
 	.ps2_dat_low (ps2_dat_low),
-	.keyb_row_n  (keyb_row_o),
+	.keyb_row_n  (keyb_row_n),
 	.keyb_col_n  (keyb_col_i),
 	.joy_pins    ({joyp9_i, joyp6_i, joyp4_i, joyp3_i, joyp2_i, joyp1_i}),
 	.joy_sel     (joysel_o),

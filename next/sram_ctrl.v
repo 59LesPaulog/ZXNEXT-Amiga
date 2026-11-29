@@ -7,8 +7,8 @@
 //
 //   states 0-11  chipset slot.  Reads fetch four words, wrapping inside the
 //                aligned 4-word block, as the SDRAM burst does: word 0 goes
-//                to chip_rdata (ready at state 5, MiSTer has it at 9), and
-//                words 1-3 to chip48 by state 14 (AGA wide bitplane fetch).
+//                to chip_rdata at state 9 and words 1-3 to chip48 at states
+//                11/13/15, the same points as MiSTer (AGA wide fetch).
 //                A write ends by state 5.
 //   states 12-15 CPU slot (fast RAM, turbo chip/Kickstart reads).
 //   states 0-3   extra CPU slot when the chipset is idle in this cycle.
@@ -95,10 +95,12 @@ reg [15:0] wdata;
 (* IOB = "TRUE" *) reg [15:0] rdata_iob;
 
 reg [15:0] w0, w1, w2, w3;
-assign chip48 = {w1, w2, w3};
+reg [15:0] c48_1, c48_2, c48_3;
+assign chip48 = {c48_1, c48_2, c48_3};
 
 reg        chip_rd;        // chip slot is a read (4-word burst)
 reg        chip_wr;
+reg        rd48;           // this frame's chip access was a read
 reg        cpu_rd, cpu_wr; // CPU access in progress
 reg  [1:0] cpu_slot;       // 1: slot at 0-3, 2: slot at 12-15
 reg        req_s, req_ss;  // cpu_req_t resynchronised (same MMCM, for edge safety)
@@ -158,6 +160,7 @@ always @(posedge clk) begin
 			chip_rd   <= 0;
 			chip_wr   <= 0;
 			cpu_slot  <= 0;
+			rd48      <= ~chip_oe_n;
 			if (~chip_oe_n) begin
 				// chipset read: word 0 of the 4-word burst
 				sram_a    <= map_addr(chip_addr, kick1mb);
@@ -199,7 +202,6 @@ always @(posedge clk) begin
 			if (cpu_slot == 1) cpu_finish;
 		end
 		5: begin
-			if (chip_rd) chip_rdata <= w0;          // same point as before: stable 5 -> 5
 			drive <= 0;
 			if (~chip_rd) begin
 				sram_ce_n <= 1;
@@ -210,7 +212,14 @@ always @(posedge clk) begin
 		end
 		6:  if (chip_rd) sram_a[1:0] <= sram_a[1:0] + 2'd1;
 		7:  if (chip_rd) w1 <= rdata_iob;
-		9:  if (chip_rd) sram_a[1:0] <= sram_a[1:0] + 2'd1;
+		9:  begin
+			if (chip_rd) sram_a[1:0] <= sram_a[1:0] + 2'd1;
+			// hand the data over exactly when MiSTer's SDRAM controller does
+			// (chipRD at state 9, chip48 words at 11/13/15): the chipset's DMA
+			// consumers sample it relative to that point
+			if (chip_rd) chip_rdata <= w0;
+		end
+		11: if (rd48) c48_1 <= w1;
 		10: if (chip_rd) w2 <= rdata_iob;
 		12: begin
 			if (cpu_pending) begin
@@ -225,11 +234,15 @@ always @(posedge clk) begin
 			end
 		end
 		13: begin
+			if (rd48) c48_2 <= w2;
 			if (chip_rd) w3 <= rdata_iob;
 			chip_rd <= 0;
 			if (cpu_wr) begin drive <= 1; sram_we_n <= 0; end
 		end
-		15: if (cpu_wr) sram_we_n <= 1;       // 17.6 ns write pulse
+		15: begin
+			if (cpu_wr) sram_we_n <= 1;       // 17.6 ns write pulse
+			if (rd48) c48_3 <= w3;
+		end
 		default: ;
 	endcase
 end
