@@ -69,6 +69,12 @@ cursor keys, `, . ; "`. **Extend + 1..0** = F1..F10.
 PS/2 keyboard: standard layout; F11 = Help, Insert = Help, Windows keys =
 Amiga keys, F12 = menu.
 
+PS/2 mouse: plug it straight into the Next's PS/2 socket, or use a
+keyboard/mouse splitter cable. The core finds the mouse on either at start-up
+and also when it's plugged in later. It drives the Amiga mouse port (port 1);
+pressing fire on a joystick in the right port switches that port to the
+joystick, and a mouse click switches it back.
+
 Joysticks: Next left port = Amiga joystick port (port 2), right port =
 Amiga mouse port (port 1). Atari-style 1/2-button sticks.
 

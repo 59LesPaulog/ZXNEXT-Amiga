@@ -358,6 +358,7 @@ int main(int argc, char **argv)
 	               hdmi.acr_cts >= 28370 && hdmi.acr_cts <= 28380 && saw_ok && nsamp > 1000 && hdmi.video_mismatch == 0;
 	if (hdmi.video_mismatch) printf("[tb] hdmi: video mismatches between pixel %llu and %llu\n", (unsigned long long)hdmi.first_mm, (unsigned long long)hdmi.last_mm);
 	printf("[tb] HDMI audio %s\n", hdmi_ok ? "PASS" : "FAIL");
+	top->final();
 	delete top;
 	return (r0 == 0x600D && r1 == 0x0F0F && r2 == 0x1DE0 && hdmi_ok && mem_ok) ? 0 : 1;
 }

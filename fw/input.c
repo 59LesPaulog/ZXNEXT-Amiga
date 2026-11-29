@@ -115,65 +115,136 @@ static void ps2_kbd_byte(uint8_t b)
 	key_event(a, down);
 }
 
-// ------------------------------------------------------------ PS/2 mouse
-// host -> device byte, bit-banged on the open-drain lines of channel 1
-static int ps2_mouse_send(uint8_t v)
+// ------------------------------------------------------------ PS/2 devices
+// The Next's PS/2 socket has two channels: the main pins (channel 0) and
+// pins 2/6 (channel 1, the mouse half of a splitter cable). A mouse can be
+// on either, so each channel is identified at start-up (reset: a mouse
+// answers AA 00, a keyboard AA) and again whenever a device is plugged in.
+enum { DEV_NONE, DEV_KBD, DEV_MOUSE };
+static uint8_t ps2_role[2] = { DEV_KBD, DEV_NONE };
+
+static uint32_t ps2_fifo(int ch) { return ch ? PS2_MOUSE : PS2_KBD; }
+static void ps2_flush(int ch) { while (ps2_fifo(ch) & 0x100) ; }
+
+static int ps2_recv(int ch, uint32_t ms)
 {
+	uint32_t t = millis(), v;
+	do { if ((v = ps2_fifo(ch)) & 0x100) return v & 0xFF; } while (millis() - t < ms);
+	return -1;
+}
+
+// host -> device byte, bit-banged on the open-drain lines of one channel
+// (PS2_LINES: [1:0] clock low, [3:2] data low, one bit per channel)
+static int ps2_send(int ch, uint8_t v)
+{
+	const uint32_t CLK = 1u << ch, DAT = 4u << ch;
 	uint32_t t;
-	PS2_LINES = 0x2;                      // clock low (inhibit)
+	PS2_LINES = CLK;                      // clock low: inhibit the device
 	delay_ms(1);
-	PS2_LINES = 0xA;                      // data low (start bit), clock low
-	PS2_LINES = 0x8;                      // release clock, keep data low
+	PS2_LINES = CLK | DAT;                // start bit
+	PS2_LINES = DAT;                      // release clock: the device clocks the bits in
 	int par = 1;
 	for (int i = 0; i < 10; i++) {
 		int bit = (i < 8) ? (v >> i) & 1 : (i == 8) ? par : 1;
 		if (i < 8) par ^= bit;
 		t = millis();
-		while (PS2_LINES & 0x2) if (millis() - t > 20) goto fail;    // wait clock low
-		PS2_LINES = bit ? 0x0 : 0x8;
+		while (PS2_LINES & CLK) if (millis() - t > 30) goto fail;     // clock low
+		PS2_LINES = bit ? 0 : DAT;
 		t = millis();
-		while (!(PS2_LINES & 0x2)) if (millis() - t > 20) goto fail; // wait clock high
+		while (!(PS2_LINES & CLK)) if (millis() - t > 30) goto fail;  // clock high
 	}
-	PS2_LINES = 0x0;
+	PS2_LINES = 0;
 	t = millis();
-	while (PS2_LINES & 0x8) if (millis() - t > 20) goto fail;        // device ack (data low)
+	while (PS2_LINES & DAT) if (millis() - t > 30) goto fail;         // ack: device pulls data low
+	t = millis();
+	while ((PS2_LINES & (CLK | DAT)) != (CLK | DAT)) if (millis() - t > 30) break;   // and lets go
 	return 1;
 fail:
-	PS2_LINES = 0x0;
+	PS2_LINES = 0;
 	return 0;
 }
 
-static int mouse_ok, mpkt_n;
-static uint8_t mpkt[3];
-
-static void mouse_init(void)
+// command byte, wait for its FA acknowledge
+static int ps2_cmd(int ch, uint8_t v)
 {
-	while (PS2_MOUSE & 0x100) ;           // flush
-	if (!ps2_mouse_send(0xFF)) return;    // reset
-	delay_ms(600);
-	while (PS2_MOUSE & 0x100) ;
-	if (!ps2_mouse_send(0xF4)) return;    // enable streaming
-	delay_ms(20);
-	while (PS2_MOUSE & 0x100) ;
-	mouse_ok = 1;
-	printf_("ps2: mouse enabled\n");
+	for (int tries = 0; tries < 2; tries++) {
+		ps2_flush(ch);
+		if (!ps2_send(ch, v)) return 0;
+		int r;
+		uint32_t t = millis();
+		while ((r = ps2_recv(ch, 30)) >= 0 && millis() - t < 60) {
+			if (r == 0xFA) return 1;
+			if (r == 0xFE) break;             // resend
+		}
+	}
+	return 0;
+}
+
+static int mpkt_n;
+static uint8_t mpkt[3];
+static uint32_t mpkt_t;
+
+static void mouse_enable(int ch)
+{
+	ps2_role[ch] = DEV_MOUSE;
+	mpkt_n = 0;
+	ps2_cmd(ch, 0xF6);                    // defaults: 100 samples/s, 3-byte packets
+	ps2_cmd(ch, 0xF4);                    // start streaming
+	printf_("ps2: mouse on channel %d\n", ch);
+}
+
+static void ps2_probe(int ch)
+{
+	if (!ps2_cmd(ch, 0xFF)) {             // reset; nothing clocked it in = nothing plugged in
+		printf_("ps2: channel %d empty\n", ch);
+		if (ch == 1) ps2_role[ch] = DEV_NONE;
+		return;
+	}
+	int r = -1;
+	uint32_t t = millis();
+	while (millis() - t < 1500 && (r = ps2_recv(ch, 50)) != 0xAA) ;   // self test (up to ~1 s)
+	if (r != 0xAA) return;
+	if (ps2_recv(ch, 60) == 0x00) mouse_enable(ch);
+	else { ps2_role[ch] = DEV_KBD; printf_("ps2: keyboard on channel %d\n", ch); }
 }
 
 static void ps2_mouse_byte(uint8_t b)
 {
-	if (mpkt_n == 0 && !(b & 0x08)) return;   // resync on the always-1 bit
+	uint32_t now = millis();
+	if (mpkt_n && now - mpkt_t > 30) mpkt_n = 0;   // a packet arrives in ~3 ms: resync on gaps
+	mpkt_t = now;
+	if (mpkt_n == 0 && !(b & 0x08)) return;       // first byte always has bit 3 set
 	mpkt[mpkt_n++] = b;
 	if (mpkt_n < 3) return;
 	mpkt_n = 0;
+	if (mpkt[0] & 0xC0) return;                   // overflow: drop
 	int dx = mpkt[1] - ((mpkt[0] & 0x10) ? 256 : 0);
 	int dy = mpkt[2] - ((mpkt[0] & 0x20) ? 256 : 0);
-	dy = -dy;
+	dy = -dy;                                     // PS/2 y is up, Amiga y is down
 	if (dx > 127) dx = 127; if (dx < -127) dx = -127;
 	if (dy > 127) dy = 127; if (dy < -127) dy = -127;
 	if (osd_visible()) return;
-	if (dx) AMIGA_KBD = (0u << 8) | (uint8_t)dx;
-	if (dy) AMIGA_KBD = (1u << 8) | (uint8_t)dy;
-	AMIGA_MBTN = (mpkt[0] & 1) | ((mpkt[0] & 2)) | ((mpkt[0] & 4));
+	// always X then Y: Minimig treats a second Y in a row as the scroll wheel
+	AMIGA_KBD = (0u << 8) | (uint8_t)dx;
+	AMIGA_KBD = (1u << 8) | (uint8_t)dy;
+	AMIGA_MBTN = mpkt[0] & 7;                     // left, right, middle
+}
+
+// per-channel byte: also spots a device being plugged in (BAT: AA, then 00 for a mouse)
+static uint8_t ps2_last[2];
+static uint32_t ps2_last_t[2];
+
+static void ps2_byte(int ch, uint8_t b)
+{
+	uint32_t now = millis();
+	int plugged_mouse = ps2_last[ch] == 0xAA && b == 0x00 && now - ps2_last_t[ch] < 60;
+	ps2_last[ch] = b; ps2_last_t[ch] = now;
+	if (plugged_mouse) { mouse_enable(ch); return; }
+	if (ps2_role[ch] == DEV_MOUSE) ps2_mouse_byte(b);
+	else {
+		if (ps2_role[ch] == DEV_NONE) ps2_role[ch] = DEV_KBD;
+		ps2_kbd_byte(b);
+	}
 }
 
 // ------------------------------------------------------------ Next membrane
@@ -257,14 +328,15 @@ void input_init(void)
 {
 	memset(memb_sent, 0xFF, sizeof(memb_sent));
 	memb_prev = 0;
-	mouse_init();
+	ps2_probe(0);
+	ps2_probe(1);
 }
 
 void input_poll(void)
 {
 	uint32_t v;
-	while ((v = PS2_KBD) & 0x100) ps2_kbd_byte((uint8_t)v);
-	while ((v = PS2_MOUSE) & 0x100) ps2_mouse_byte((uint8_t)v);
+	while ((v = PS2_KBD) & 0x100)   ps2_byte(0, (uint8_t)v);
+	while ((v = PS2_MOUSE) & 0x100) ps2_byte(1, (uint8_t)v);
 	membrane_poll();
 	buttons_poll();
 }

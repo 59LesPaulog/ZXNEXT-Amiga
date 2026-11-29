@@ -128,6 +128,46 @@ always @(posedge clk_sys) begin
 end
 `endif
 
+// ---------------------------------------------------------------- PS/2 devices
+// A PS/2 mouse on channel TB_MOUSE_CH (default 0: plugged straight into the
+// Next's socket, no keyboard), nothing on the other channel. The mouse answers
+// host commands like a real one and, once streaming, moves +5 right / 3 up
+// every 5 ms with the left button held for packets 10-19.
+`ifndef TB_MOUSE_CH
+`define TB_MOUSE_CH 0
+`endif
+wire [1:0] ps2_clk_low, ps2_dat_low;
+wire       m_clk_low, m_dat_low;
+wire       mch_clk = ~ps2_clk_low[`TB_MOUSE_CH] & ~m_clk_low;
+wire       mch_dat = ~ps2_dat_low[`TB_MOUSE_CH] & ~m_dat_low;
+wire [1:0] ps2_clk_line = `TB_MOUSE_CH ? {mch_clk, ~ps2_clk_low[0]} : {~ps2_clk_low[1], mch_clk};
+wire [1:0] ps2_dat_line = `TB_MOUSE_CH ? {mch_dat, ~ps2_dat_low[0]} : {~ps2_dat_low[1], mch_dat};
+
+ps2_mouse_model mouse (.clk(clk_sys), .line_clk(mch_clk), .line_dat(mch_dat), .clk_low(m_clk_low), .dat_low(m_dat_low));
+
+// what reaches the Amiga
+integer ms_x = 0, ms_y = 0, ms_nx = 0, ms_ny = 0, ms_btn = 0;
+reg ms_lvl = 0;
+always @(posedge clk_sys) begin
+	ms_lvl <= core.kbd_mouse_level;
+	if (core.minimig.USERIO1.reset) begin ms_x <= 0; ms_y <= 0; end
+	if (ms_lvl != core.kbd_mouse_level) begin
+		if (core.kbd_mouse_type == 0) begin ms_nx <= ms_nx + 1; ms_x <= ms_x + $signed(core.kbd_mouse_data); end
+		if (core.kbd_mouse_type == 1) begin ms_ny <= ms_ny + 1; ms_y <= ms_y + $signed(core.kbd_mouse_data); end
+	end
+	if (core.mouse_buttons[0]) ms_btn <= ms_btn | 1;
+	if (ms_btn[0] && !core.mouse_buttons[0]) ms_btn <= ms_btn | 2;
+end
+final begin
+	$display("[tb] ps2 mouse (channel %0d): %0d commands, %0d packets sent; Amiga got %0d x / %0d y moves, x %0d y %0d, JOY0DAT %04X, wheel %0d, left button %s",
+		`TB_MOUSE_CH, mouse.ncmd, mouse.npkt, ms_nx, ms_ny, ms_x, ms_y,
+		{core.minimig.USERIO1.ycount, core.minimig.USERIO1.xcount}, core.minimig.USERIO1.mouse0scr,
+		ms_btn == 3 ? "pressed+released" : ms_btn == 1 ? "stuck" : "never");
+	$display("[tb] PS/2 mouse %s", (mouse.npkt > 20 && ms_nx == ms_ny && ms_nx >= mouse.npkt - 2 &&
+		core.minimig.USERIO1.xcount == 8'(ms_x) &&
+		core.minimig.USERIO1.ycount == 8'(ms_y) && core.minimig.USERIO1.mouse0scr == 0 && ms_btn == 3) ? "PASS" : "FAIL");
+end
+
 amiganext_core core
 (
 	.clk_sys     (clk_sys),
@@ -146,10 +186,10 @@ amiganext_core core
 	.sd_sclk     (sd_sclk),
 	.sd_mosi     (sd_mosi),
 	.sd_miso     (sd_miso),
-	.ps2_clk_in  (2'b11),
-	.ps2_dat_in  (2'b11),
-	.ps2_clk_low (),
-	.ps2_dat_low (),
+	.ps2_clk_in  (ps2_clk_line),
+	.ps2_dat_in  (ps2_dat_line),
+	.ps2_clk_low (ps2_clk_low),
+	.ps2_dat_low (ps2_dat_low),
 	.keyb_row_n  (),
 	.keyb_col_n  (7'h7F),
 	.joy_pins    (6'h3F),
@@ -193,4 +233,84 @@ hdmi_tx #(.VIDEO_RATE(28.375E6), .AUDIO_RATE(48000)) hdmi
 	.tmds2   (tmds2)
 );
 
+endmodule
+
+
+// PS/2 mouse, clocked by clk_sys (28.375 MHz). Half a PS/2 clock = 1100 cycles (~12.9 kHz).
+module ps2_mouse_model
+(
+	input      clk,
+	input      line_clk, line_dat,    // wired-AND bus as seen on the wire
+	output reg clk_low = 0, dat_low = 0
+);
+localparam HB = 1100;
+localparam PKT = 141875;              // 5 ms
+integer ncmd = 0, npkt = 0;
+reg [7:0]  q [0:15];
+reg [3:0]  qr = 0, qw = 0;
+integer    cyc = 0;
+integer    st = 0, cnt = 0, bitn = 0, inh = 0, gap = 0, pkt_t = 0;
+reg [10:0] sh = 0;
+reg [7:0]  rx = 0;
+reg        streaming = 0;
+reg        rx_wait = 0;
+
+task push(input [7:0] b); begin q[qw] = b; qw = qw + 1; end endtask
+
+always @(posedge clk) begin
+	// host inhibit / request to send: clock held low by the host
+	if (!line_clk && !clk_low) inh = inh + 1; else if (line_clk) inh = 0;
+	if (gap) gap = gap - 1;
+	if (streaming) pkt_t = pkt_t + 1;
+	cyc = cyc + 1;
+	case (st)
+	0: begin                                          // idle
+		if (inh > 1500) begin st = 10; end            // host wants to talk (or inhibits)
+		else if (qr != qw && gap == 0 && line_clk) begin
+			sh = {1'b1, ~^q[qr], q[qr], 1'b0};       // stop, odd parity, data, start
+			qr = qr + 1; bitn = 0; cnt = 0; st = 1;
+			dat_low = ~sh[0];
+		end
+		else if (streaming && qr == qw && pkt_t >= PKT) begin
+			pkt_t = 0;
+			push(8'h08 | ((npkt >= 10 && npkt < 20) ? 8'h01 : 8'h00));
+			push(8'd5); push(8'd3);
+			npkt = npkt + 1;
+		end
+	end
+	// device -> host: data set while clock high, host samples on falling edge
+	1: if ((cnt = cnt + 1) == HB / 2) begin clk_low = 1; cnt = 0; st = 2; end
+	2: if ((cnt = cnt + 1) == HB) begin clk_low = 0; cnt = 0; st = 3; end
+	3: if ((cnt = cnt + 1) == HB / 2) begin
+		cnt = 0; bitn = bitn + 1;
+		if (bitn == 11) begin dat_low = 0; st = 0; gap = 2 * HB; end
+		else begin sh = sh >> 1; dat_low = ~sh[0]; st = 1; end
+	   end
+	// host -> device: wait for the clock to be released with data low (start bit)
+	10: if (line_clk) begin
+		if (!line_dat) begin st = 11; cnt = 0; bitn = 0; rx = 0; end
+		else st = 0;                              // only an inhibit
+	    end
+	11: if ((cnt = cnt + 1) == HB) begin clk_low = 1; cnt = 0; st = 12; end           // clock low
+	12: if ((cnt = cnt + 1) == HB) begin clk_low = 0; cnt = 0; st = 13; end           // clock high
+	13: if ((cnt = cnt + 1) == HB / 2) begin                                         // sample mid-high
+		if (bitn < 8) rx[bitn] = line_dat;
+		bitn = bitn + 1; cnt = 0;
+		st = (bitn == 10) ? 14 : 11;
+	    end
+	14: begin dat_low = 1; st = 15; cnt = 0; end                            // ack bit
+	15: if ((cnt = cnt + 1) == HB) begin clk_low = 1; cnt = 0; st = 16; end
+	16: if ((cnt = cnt + 1) == HB) begin clk_low = 0; dat_low = 0; cnt = 0; st = 0; gap = 4 * HB;
+		ncmd = ncmd + 1;
+		qr = qw;                                      // a command cancels pending output
+		case (rx)
+		8'hFF: begin streaming = 0; push(8'hFA); push(8'hAA); push(8'h00); gap = 150000; end
+		8'hF4: begin push(8'hFA); streaming = 1; pkt_t = 0; $display("[tb] ps2 mouse streaming from %0d ms", cyc / 28375); end
+		8'hF5: begin push(8'hFA); streaming = 0; end
+		8'hF2: begin push(8'hFA); push(8'h00); end
+		default: push(8'hFA);
+		endcase
+	    end
+	endcase
+end
 endmodule
