@@ -457,6 +457,7 @@ static uint16_t tst_rd(uint32_t a) { TST_ADDR = a; TST_CTRL = 1; tst_wait(); ret
 static const uint32_t ram_base[4] = { 0x000000, 0xE00000, 0xF80000, FASTB };
 static const uint32_t ram_size[4] = { 0x200000, 0x080000, 0x080000, 0x100000 };   // bytes
 static char chk_line[4][34];
+static int ram_ok = 1;
 
 static void sram_test(void)
 {
@@ -509,6 +510,7 @@ static void sram_test(void)
 		snprintf_(chk_line[2], 34, " RAM pattern test OK");
 		chk_line[3][0] = 0;
 	}
+	ram_ok = !bad_d && !bad_a && !errs;
 	MISC = misc_shadow;
 	for (int i = 0; i < 4; i++) printf_("%s\n", chk_line[i]);
 }
@@ -545,6 +547,7 @@ static void startup_screen(void)
 // ------------------------------------------------------------ main
 int main(void)
 {
+	POST = 0x01;
 	aga_build = (INPUTS >> 20) & 1;
 	if (aga_build) { chipset = 0x10; chipram = 3; extram = 3; cputype = 2; }
 	printf_("\n" VERSION "%s\n", aga_build ? " AGA" : "");
@@ -561,13 +564,16 @@ int main(void)
 		if (!sd_mounted) delay_ms(200);
 	}
 	printf_("sd: %s\n", sd_mounted ? "mounted" : "not found");
+	POST = sd_mounted ? 0x02 : 0x42;
 	if (sd_mounted) cfg_load(df0, df1);
 	cfg_sanitise();
 	set_misc();
 
 	if (!aga_build) sram_test();
 	else { snprintf_(chk_line[0], 34, " (RAM test: A500 core only)"); chk_line[1][0] = chk_line[2][0] = chk_line[3][0] = 0; }
+	POST = ram_ok ? 0x03 : 0x43;
 	startup_screen();
+	POST = 0x04;
 
 	ide_open(0, hd_path[0]);
 	ide_open(1, hd_path[1]);
@@ -578,8 +584,10 @@ int main(void)
 	if (df1[0]) InsertFloppy(&df[1], df1);
 	UpdateDriveStatus();
 
+	POST = kick_path[0] ? 0x05 : 0x45;
 	input_init();
 	if (!kick_path[0]) menu_open();
+	POST = 0x06;
 
 	for (;;) {
 		// floppy service (as Main_MiSTer user_io_poll)
@@ -595,6 +603,7 @@ int main(void)
 		ide_poll();
 
 		input_poll();
+		POST = 0x80 | ((millis() >> 9) & 0x3F);   // counts while the main loop runs
 		if (input_take_menu_toggle()) { if (osd_visible()) menu_close(); else menu_open(); }
 		if (input_take_reset()) amiga_reset();
 		if (osd_visible()) { int k; while ((k = input_menu_key())) menu_key(k); }

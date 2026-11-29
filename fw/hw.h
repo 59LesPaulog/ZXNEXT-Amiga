@@ -24,6 +24,7 @@
 #define TST_ADDR    REG(0x0F)   // SRAM test port (A500 build): byte address, [24] fast block
 #define TST_DATA    REG(0x10)   // write: start write; read: last read data
 #define TST_CTRL    REG(0x11)   // write: start read; read: [0] busy
+#define POST        REG(0x12)   // status bar code shown by hardware at the top left
 
 #define HOST_UIO  1
 #define HOST_FPGA 2

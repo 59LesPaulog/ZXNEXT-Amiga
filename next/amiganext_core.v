@@ -87,6 +87,8 @@ wire        cpu_rst_n;          // from minimig
 wire        cpu_reset_out_n;    // RESET instruction
 
 wire  [1:0] cpucfg;
+wire  [7:0] post_code;
+wire        host_trap;
 wire        tst_req_t, tst_fast, tst_we;
 wire [23:1] tst_addr;
 wire [15:0] tst_wdata;
@@ -422,6 +424,8 @@ host_soc #(.FW_HEX("fw.hex")) soc
 	.uart_tx        (uart_tx),
 	.fdd_led        (fdd_led),
 	.aga_build      (AGA_BUILD),
+	.post_code      (post_code),
+	.trap           (host_trap),
 	.tst_req_t      (tst_req_t),
 	.tst_ack_t      (ram_ack_t),
 	.tst_addr       (tst_addr),
@@ -466,12 +470,46 @@ osd osd
 	.de_in     (ld_de),
 	.vs_in     (~ld_vs_n),
 	.hs_in     (~ld_hs_n),
-	.dout      (osd_rgb),
+	.dout      (osd_rgb_i),
 	.de_out    (osd_de),
 	.vs_out    (osd_vs),
 	.hs_out    (osd_hs),
 	.osd_status()
 );
+
+// ------------------------------------------------------------------ status bar
+// Drawn by hardware at the top left of the picture, independent of the
+// firmware, for bring-up on real boards:
+//   box 0      blinks once a second (clocks and video are running)
+//   boxes 1-8  firmware POST code, bit 7 first (green 1, dark grey 0)
+//   box 9      red if the control CPU has trapped
+// Hidden once the firmware sets misc bit 6.
+wire [23:0] osd_rgb_i;
+reg  [10:0] sb_x;
+reg   [9:0] sb_y;
+reg         sb_de_d, sb_vs_d;
+reg  [24:0] sb_div;
+always @(posedge clk_sys) begin
+	sb_div  <= sb_div + 1'd1;
+	sb_de_d <= osd_de;
+	sb_vs_d <= osd_vs;
+	if (osd_de) sb_x <= sb_x + 1'd1;
+	else        sb_x <= 0;
+	if (osd_vs & ~sb_vs_d)      sb_y <= 0;
+	else if (sb_de_d & ~osd_de) sb_y <= sb_y + 1'd1;
+end
+wire [3:0] sb_box = sb_x[8:4] - 5'd2;       // 16-pixel boxes from x = 32
+wire       sb_in  = osd_de && sb_y >= 10'd16 && sb_y < 10'd28 && sb_x >= 11'd32 && sb_x < 11'd192
+                    && sb_x[3:0] > 4'd1 && ~misc[6];
+reg [23:0] sb_col;
+always @(*) begin
+	case (sb_box)
+		4'd0:    sb_col = sb_div[24] ? 24'hFFFFFF : 24'h0000FF;
+		4'd9:    sb_col = host_trap ? 24'hFF0000 : 24'h202020;
+		default: sb_col = post_code[4'd8 - sb_box] ? 24'h00FF00 : 24'h404040;
+	endcase
+end
+assign osd_rgb = sb_in ? sb_col : osd_rgb_i;
 
 
 
