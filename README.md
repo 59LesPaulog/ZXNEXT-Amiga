@@ -141,7 +141,7 @@ packet ECC, audio clock regeneration, a 48 kHz test tone, every pixel).
 ## Installing on the KS3
 
 The Next keeps extra cores in flash slots 8 to 31 and installs them from
-`/machines/<name>/core.bit` with its Extra Cores updater:
+`/machines/<name>/core3.bit` (on the KS3) with its Extra Cores updater:
 
 1. On the SD card create `/machines/amiga/` and copy
    `vivado\build\amiganext.bit` there as **`core3.bit`**. The firmware picks
