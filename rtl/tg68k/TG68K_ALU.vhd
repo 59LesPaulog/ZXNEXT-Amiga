@@ -663,7 +663,7 @@ PROCESS (exe_opcode, OP1out, Flags, rot_bits, rot_msb, rot_lsb, rot_rot, exec, B
 						rot_rot <= OP1out(15);
 			WHEN "10" =>					--Long
 						rot_rot <= OP1out(31);
-			WHEN OTHERS => NULL;
+			WHEN OTHERS => rot_rot <= OP1out(31);   -- AmigaNext: was NULL (inferred a latch)
 		END CASE;
 	
 		CASE rot_bits IS
@@ -941,7 +941,7 @@ process (OP1out, OP2out, opcode, bit_nr, bit_msb, bs_shift, bs_shift_mod, ring, 
 				IF rot_bits="10" THEN --ROX L/R
 					vector(32) <= Flags(4);
 				END IF;
-			WHEN OTHERS => NULL;
+			WHEN OTHERS => msb <= OP1out(31);   -- AmigaNext: was NULL (inferred a latch)
 		END CASE;
 		result_bs <= std_logic_vector(unsigned('0'&X"00000000"&vector) sll to_integer(unsigned(bit_nr(5 downto 0)))); 
 

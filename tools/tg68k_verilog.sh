@@ -19,8 +19,12 @@ if [ -z "$GHDL" ]; then
   PREFIX_OPT="--PREFIX=$LIB/ghdl"
 fi
 cd "$ROOT/rtl/tg68k"
-"$GHDL" --synth $PREFIX_OPT --std=08 -fsynopsys --latches --out=verilog \
+"$GHDL" --synth $PREFIX_OPT --std=08 -fsynopsys --out=verilog \
   -gSR_Read=2 -gVBR_Stackframe=2 -gextAddr_Mode=2 -gMUL_Mode=2 -gDIV_Mode=2 -gBitField=2 \
   -gBarrelShifter=1 -gMUL_Hardware=1 \
   TG68K_Pack.vhd TG68K_ALU.vhd TG68KdotC_Kernel.vhd -e TG68KdotC_Kernel > "$OUT"
+# GHDL writes the register file with a blocking assignment inside the
+# clocked block; Verilator then lets same-edge readers see the new value.
+sed -i 's/^\( *regfile\[rdindex_a\]\) = regin;/\1 <= regin;/' "$OUT"
+grep -q "regfile\[rdindex_a\] <= regin;" "$OUT" || { echo "tg68k: regfile fix-up failed"; exit 1; }
 echo "tg68k: $(wc -l < "$OUT") lines -> $OUT"

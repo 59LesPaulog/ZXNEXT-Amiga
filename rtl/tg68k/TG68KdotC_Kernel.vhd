@@ -4061,7 +4061,7 @@ PROCESS (exe_opcode, Flags)
 			WHEN X"d" => exe_condition <= (Flags(3) AND NOT Flags(1)) OR (NOT Flags(3) AND Flags(1));
 			WHEN X"e" => exe_condition <= (Flags(3) AND Flags(1) AND NOT Flags(2)) OR (NOT Flags(3) AND NOT Flags(1) AND NOT Flags(2));
 			WHEN X"f" => exe_condition <= (Flags(3) AND NOT Flags(1)) OR (NOT Flags(3) AND Flags(1)) OR Flags(2);
-			WHEN OTHERS => NULL;
+			WHEN OTHERS => exe_condition <= '0';   -- AmigaNext: was NULL (inferred a latch)
 		END CASE;
 	END PROCESS;
 	
