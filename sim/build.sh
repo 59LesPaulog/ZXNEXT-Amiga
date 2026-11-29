@@ -9,7 +9,7 @@ ROOT=..
 VR=$(python3 -c "import verilator,os;print(os.path.dirname(verilator.__file__))" 2>/dev/null || true)
 VERILATOR=${VERILATOR:-$( [ -n "$VR" ] && echo "$VR/bin/verilator" || echo verilator )}
 [ -n "$VR" ] && export VERILATOR_ROOT=$VR
-make -s -C $ROOT/fw
+make -s -C $ROOT/fw B=build_sim EXTRA=-DSIM   # simulation firmware: short startup screen
 mkdir -p build
 # test ROM + SD image
 clang --target=m68k-unknown-elf -mcpu=68000 -c testrom.S -o build/testrom.o
@@ -46,7 +46,7 @@ if [ ! -x build/mkimg ]; then
   gcc -O1 -Ibuild/hostfat -o build/mkimg mkimg.c build/hostfat/ff.c build/hostfat/ffunicode.c
 fi
 ./build/mkimg build/sd.img 64 /amiga/kick.rom=build/kick.rom /amiga/test.adf=build/test.adf /amiga/test.hdf=build/test.hdf /amiga/amiganext.cfg=build/amiganext.cfg /amiga/amiganext_aga.cfg=build/amiganext.cfg >/dev/null
-cp $ROOT/fw/build/fw.hex build/fw.hex
+cp $ROOT/fw/build_sim/fw.hex build/fw.hex
 cp $ROOT/rtl/fx68k/*.mem build/
 # Verilator cannot mix blocking/non-blocking writes to fields of unpacked
 # structs; packing fx68k's structs changes nothing functionally.
@@ -75,4 +75,4 @@ $VERILATOR --cc --exe --build -j 8 -O3 --top-module tb -Mdir $OBJ \
   -I$ROOT/rtl/minimig -I$ROOT/rtl/fx68k \
   tb.sv $NEXT $CPU $ROOT/tools/lint/dpram_lint.sv \
   $(ls $ROOT/rtl/minimig/*.v) main.cpp -CFLAGS -O2 -MAKEFLAGS CFG_CXXFLAGS_PCH_I=-include > build/verilator.log 2>&1 || { tail -30 build/verilator.log; exit 1; }
-cd build && ./${OBJ#build/}/Vtb sd.img ${1:-4500} $RUNARG
+cd build && ./${OBJ#build/}/Vtb sd.img ${1:-7000} $RUNARG

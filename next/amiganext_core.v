@@ -87,6 +87,9 @@ wire        cpu_rst_n;          // from minimig
 wire        cpu_reset_out_n;    // RESET instruction
 
 wire  [1:0] cpucfg;
+wire        tst_req_t, tst_fast, tst_we;
+wire [23:1] tst_addr;
+wire [15:0] tst_wdata;
 wire [47:0] chip48;          // AGA: words 1-3 of each chip RAM read
 wire  [2:0] cachecfg;
 wire  [6:0] memcfg;
@@ -134,8 +137,13 @@ cpu_tg68k cpu
 `else
 localparam AGA_BUILD = 1'b0;
 assign nmi_addr  = 32'd0;
-assign ram_req_t = 1'b0;
-assign {ram_addr, ram_fast, ram_we, ram_u_n, ram_l_n, ram_wdata} = 0;
+// the SRAM controller's CPU port carries the firmware's RAM test instead
+assign ram_req_t = tst_req_t;
+assign ram_addr  = tst_addr;
+assign ram_fast  = tst_fast;
+assign ram_we    = tst_we;
+assign {ram_u_n, ram_l_n} = 2'b00;
+assign ram_wdata = tst_wdata;
 
 cpu68k cpu
 (
@@ -414,6 +422,13 @@ host_soc #(.FW_HEX("fw.hex")) soc
 	.uart_tx        (uart_tx),
 	.fdd_led        (fdd_led),
 	.aga_build      (AGA_BUILD),
+	.tst_req_t      (tst_req_t),
+	.tst_ack_t      (ram_ack_t),
+	.tst_addr       (tst_addr),
+	.tst_fast       (tst_fast),
+	.tst_we         (tst_we),
+	.tst_wdata      (tst_wdata),
+	.tst_rdata      (ram_rdata),
 	.misc           (misc)
 );
 

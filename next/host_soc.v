@@ -55,7 +55,16 @@ module host_soc #(
 	output reg        uart_tx = 1,
 	input             fdd_led,
 	input             aga_build,
-	output reg  [7:0] misc = 0       // [0] scanlines, [1] VGA 50 Hz only, ...
+	output reg  [7:0] misc = 0,      // [0] scanlines, [1] VGA 50 Hz only, ...
+
+	// SRAM test port (A500 build, while the Amiga is halted)
+	output reg        tst_req_t = 0,
+	input             tst_ack_t,
+	output reg [23:1] tst_addr = 0,
+	output reg        tst_fast = 0,
+	output reg        tst_we = 0,
+	output reg [15:0] tst_wdata = 0,
+	input      [15:0] tst_rdata
 );
 
 // ---------------------------------------------------------------- CPU
@@ -230,6 +239,9 @@ always @(posedge clk) begin
 				6'h0A: {ps2_dat_low, ps2_clk_low} <= mem_wdata[3:0];
 				6'h0B: if (!uart_busy) begin uart_sr <= {1'b1, mem_wdata[7:0], 1'b0}; uart_n <= 4'd10; uart_div <= 0; end
 				6'h0C: misc <= mem_wdata[7:0];
+				6'h0F: {tst_fast, tst_addr} <= {mem_wdata[24], mem_wdata[23:1]};   // byte address, [24] fast block
+				6'h10: begin tst_wdata <= mem_wdata[15:0]; tst_we <= 1; tst_req_t <= ~tst_req_t; end
+				6'h11: begin tst_we <= 0; tst_req_t <= ~tst_req_t; end
 				default: ;
 			endcase
 			// host data writes ack when the transfer finishes; SPI writes ack at once
@@ -253,6 +265,8 @@ always @(posedge clk) begin
 				6'h0B: mem_rdata_io <= {31'd0, uart_busy};
 				6'h0D: mem_rdata_io <= {11'd0, aga_build, fdd_led, buttons, 2'd0, joy_r, 2'd0, joy_l};
 				6'h0E: mem_rdata_io <= ms;
+				6'h10: mem_rdata_io <= {16'd0, tst_rdata};
+				6'h11: mem_rdata_io <= {31'd0, tst_req_t ^ tst_ack_t};
 				default: mem_rdata_io <= 32'd0;
 			endcase
 			io_ack <= 1;

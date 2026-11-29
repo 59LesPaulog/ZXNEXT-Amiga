@@ -11,7 +11,7 @@
 #include "ide.h"
 #include "fatfs/ff.h"
 
-#define VERSION "AmigaNext 0.3"
+#define VERSION "AmigaNext 0.4"
 
 static FATFS fs;
 static int sd_mounted;
@@ -444,6 +444,104 @@ static void menu_key(int k)
 	draw_menu();
 }
 
+// ------------------------------------------------------------ startup check
+// Tests the SRAM through the controller's CPU port (A500 build, Amiga
+// halted) and shows the result with the live state of the buttons and
+// keyboard, so problems on real hardware can be read off the screen.
+
+static inline void tst_wait(void) { while (TST_CTRL & 1) ; }
+static void tst_wr(uint32_t a, uint16_t d) { TST_ADDR = a; TST_DATA = d; tst_wait(); }
+static uint16_t tst_rd(uint32_t a) { TST_ADDR = a; TST_CTRL = 1; tst_wait(); return (uint16_t)TST_DATA; }
+
+#define FASTB (1u << 24)
+static const uint32_t ram_base[4] = { 0x000000, 0xE00000, 0xF80000, FASTB };
+static const uint32_t ram_size[4] = { 0x200000, 0x080000, 0x080000, 0x100000 };   // bytes
+static char chk_line[4][34];
+
+static void sram_test(void)
+{
+	MISC = misc_shadow | MISC_KICK1MB;            // keep the E0 half separate
+	// data lines
+	uint16_t bad_d = 0;
+	for (int b = 0; b < 16; b++) {
+		tst_wr(0x100, 1u << b);  tst_wr(0x102, ~(1u << b));
+		bad_d |= (tst_rd(0x100) ^ (1u << b));
+		bad_d |= (tst_rd(0x102) ^ (uint16_t)~(1u << b));
+	}
+	if (bad_d) snprintf_(chk_line[0], 34, " RAM data bits BAD: %04X", bad_d);
+	else       snprintf_(chk_line[0], 34, " RAM data lines OK");
+
+	// address lines: word 0 and every power of two in each region
+	uint32_t bad_a = 0;
+	for (int r = 0; r < 4; r++) {
+		uint32_t words = ram_size[r] >> 1;
+		for (uint32_t w = 1; w < words; w <<= 1) tst_wr(ram_base[r] + w * 2, (uint16_t)(0x5A00 + r * 32 + __builtin_ctz(w)));
+		tst_wr(ram_base[r], (uint16_t)(0xA500 + r));
+		for (uint32_t w = 1; w < words; w <<= 1)
+			if (tst_rd(ram_base[r] + w * 2) != (uint16_t)(0x5A00 + r * 32 + __builtin_ctz(w))) bad_a |= w;
+		if (tst_rd(ram_base[r]) != (uint16_t)(0xA500 + r)) bad_a |= 1u << 31;
+	}
+	if (bad_a) snprintf_(chk_line[1], 34, " RAM addr lines BAD: %06X", bad_a);
+	else       snprintf_(chk_line[1], 34, " RAM address lines OK");
+
+	// pseudo-random pattern over 64 KB of every region (+ all of chip's first 128 KB)
+	uint32_t errs = 0, first = 0; uint16_t got = 0, exp = 0;
+	for (int pass = 0; pass < 2; pass++) {
+		uint32_t x = 0x1234567;
+		for (int r = 0; r < 4; r++) {
+			uint32_t n = r ? 0x10000 : 0x20000;
+			for (uint32_t a = 0; a < n; a += 2) {
+				x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+				uint32_t ad = ram_base[r] + ((r ? (ram_size[r] - n) : 0) + a);   // regions' top end
+				if (!pass) tst_wr(ad, (uint16_t)x);
+				else {
+					uint16_t v = tst_rd(ad);
+					if (v != (uint16_t)x) { if (!errs) { first = ad; got = v; exp = (uint16_t)x; } errs++; }
+				}
+			}
+		}
+	}
+	if (errs) {
+		snprintf_(chk_line[2], 34, " RAM errors: %u", errs);
+		snprintf_(chk_line[3], 34, "  at %06X got %04X want %04X", first & 0xFFFFFF, got, exp);
+	}
+	else {
+		snprintf_(chk_line[2], 34, " RAM pattern test OK");
+		chk_line[3][0] = 0;
+	}
+	MISC = misc_shadow;
+	for (int i = 0; i < 4; i++) printf_("%s\n", chk_line[i]);
+}
+
+static void startup_screen(void)
+{
+	uint32_t t0 = millis();
+#ifdef SIM
+	const uint32_t hold = 20;            // simulation: don't wait 6 s
+#else
+	const uint32_t hold = 6000;
+#endif
+	osd_show(1);
+	while (millis() - t0 < hold) {
+		char l[40];
+		osd_clear();
+		osd_print(0, "  " VERSION " startup check", 1);
+		for (int i = 0; i < 4; i++) osd_print(2 + i, chk_line[i], 0);
+		uint64_t m = KEYB_LO | ((uint64_t)KEYB_HI << 32);
+		int n = 0; for (uint64_t t = m; t; t &= t - 1) n++;
+		snprintf_(l, 34, " Keys held: %d", n);                         osd_print(7, l, 0);
+		uint32_t in = INPUTS;
+		snprintf_(l, 34, " Buttons Drive %d NMI %d Reset %d", (in >> 16) & 1, (in >> 17) & 1, (in >> 18) & 1);
+		osd_print(8, l, 0);
+		snprintf_(l, 34, " Joy L %02X  R %02X", in & 0x3F, (in >> 8) & 0x3F);  osd_print(9, l, 0);
+		snprintf_(l, 34, " Starting in %u s", (unsigned)((hold - (millis() - t0)) / 1000 + 1));
+		osd_print(12, l, 0);
+		osd_update();
+		delay_ms(100);
+	}
+	osd_show(0);
+}
+
 // ------------------------------------------------------------ main
 int main(void)
 {
@@ -466,6 +564,10 @@ int main(void)
 	if (sd_mounted) cfg_load(df0, df1);
 	cfg_sanitise();
 	set_misc();
+
+	if (!aga_build) sram_test();
+	else { snprintf_(chk_line[0], 34, " (RAM test: A500 core only)"); chk_line[1][0] = chk_line[2][0] = chk_line[3][0] = 0; }
+	startup_screen();
 
 	ide_open(0, hd_path[0]);
 	ide_open(1, hd_path[1]);

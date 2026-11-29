@@ -7,28 +7,29 @@ TARGET  := --target=riscv32-unknown-elf -march=rv32im -mabi=ilp32
 CFLAGS  := $(TARGET) -Os -ffreestanding -fno-common -fno-strict-aliasing -ffunction-sections -fdata-sections \
            $(EXTRA) -Wall -Wno-unused-function -Wno-initializer-overrides -Wno-empty-body -I. -Ifatfs -Iinclude
 SRCS    := main.c lib.c sd.c fdd.c osd.c input.c ide.c fatfs/ff.c fatfs/ffunicode.c
-OBJS    := $(patsubst %.c,build/%.o,$(SRCS)) build/start.o
+B       ?= build
+OBJS    := $(patsubst %.c,$(B)/%.o,$(SRCS)) $(B)/start.o
 
-all: build/fw.hex
+all: $(B)/fw.hex
 
-build/%.o: %.c $(wildcard *.h fatfs/*.h)
+$(B)/%.o: %.c $(wildcard *.h fatfs/*.h)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-build/start.o: start.S
-	@mkdir -p build
+$(B)/start.o: start.S
+	@mkdir -p $(B)
 	$(CC) $(TARGET) -c $< -o $@
 
-build/fw.elf: $(OBJS) link.ld
+$(B)/fw.elf: $(OBJS) link.ld
 	$(LD) -T link.ld --gc-sections -o $@ $(OBJS)
 
-build/fw.bin: build/fw.elf
+$(B)/fw.bin: $(B)/fw.elf
 	$(OBJCOPY) -O binary $< $@
 
 # one 32-bit little-endian word per line for $readmemh, padded to 96 KB
-build/fw.hex: build/fw.bin
+$(B)/fw.hex: $(B)/fw.bin
 	python3 tools/bin2hex.py $< $@ 24576
 	@echo "firmware: $$(stat -c %s $<) bytes of 98304"
 
 clean:
-	rm -rf build
+	rm -rf build build_sim

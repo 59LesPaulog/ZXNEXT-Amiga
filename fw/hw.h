@@ -21,6 +21,9 @@
 #define MISC        REG(0x0C)   // [1] 15 kHz RGB on VGA, [7] reboot to Next
 #define INPUTS      REG(0x0D)   // [5:0] joy L, [13:8] joy R, [18:16] buttons, [19] fdd led, [20] AGA build
 #define MS_TIMER    REG(0x0E)   // milliseconds since power-on
+#define TST_ADDR    REG(0x0F)   // SRAM test port (A500 build): byte address, [24] fast block
+#define TST_DATA    REG(0x10)   // write: start write; read: last read data
+#define TST_CTRL    REG(0x11)   // write: start read; read: [0] busy
 
 #define HOST_UIO  1
 #define HOST_FPGA 2

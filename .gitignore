@@ -7,3 +7,4 @@ vivado/.Xil/
 *.log
 tools/lint/stat.txt
 vivado/build_aga/
+fw/build_sim/
