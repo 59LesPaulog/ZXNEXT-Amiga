@@ -1,12 +1,11 @@
 // AmigaNext clock generation for the ZX Spectrum Next (Artix-7)
 //
-// 50 MHz board oscillator -> MMCM, VCO = 50 * 28.375 = 1418.75 MHz
-// (CLKFBOUT_MULT_F is limited to 64, so the VCO sits at 50 x clk_sys; within
-// the 600-1440 MHz range of the -2 speed grade)
-//   clk_114  = 1418.75 / 12.5 = 113.500 MHz  SRAM controller (4 x clk_sys)
-//   clk_sys  = 1418.75 / 50   =  28.375 MHz  Amiga chipset, CPU, video
-//   clk_tmds = 1418.75 / 10   = 141.875 MHz  DVI serialiser (5 x clk_sys, DDR)
-//   clk_ph   = 1418.75 / 50   =  28.375 MHz, +31.5 deg (~3 ns) for the VGA DAC data
+// 50 MHz board oscillator -> MMCM, VCO = 50 / 2 * 28.375 = 709.375 MHz
+// (CLKFBOUT_MULT_F is limited to 64; 709 MHz suits both -1 and -2 parts)
+//   clk_114  = 709.375 / 6.25 = 113.500 MHz  SRAM controller (4 x clk_sys)
+//   clk_sys  = 709.375 / 25   =  28.375 MHz  Amiga chipset, CPU, video
+//   clk_tmds = 709.375 / 5    = 141.875 MHz  DVI serialiser (5 x clk_sys, DDR)
+//   clk_ph   = 709.375 / 25   =  28.375 MHz, +32.4 deg (~3.2 ns) for the VGA DAC data
 //
 // 28.375 MHz is 6 ppm away from the real PAL 28.37516 MHz.
 //
@@ -28,17 +27,17 @@ wire c0, c1, c2, c3;
 MMCME2_BASE #(
 	.BANDWIDTH        ("OPTIMIZED"),
 	.CLKIN1_PERIOD    (20.0),
-	.DIVCLK_DIVIDE    (1),
+	.DIVCLK_DIVIDE    (2),
 	.CLKFBOUT_MULT_F  (28.375),
 	.CLKFBOUT_PHASE   (0.0),
-	.CLKOUT0_DIVIDE_F (12.5),    // 113.5 MHz
-	.CLKOUT1_DIVIDE   (50),      // 28.375 MHz
-	.CLKOUT2_DIVIDE   (10),      // 141.875 MHz
+	.CLKOUT0_DIVIDE_F (6.25),    // 113.5 MHz
+	.CLKOUT1_DIVIDE   (25),      // 28.375 MHz
+	.CLKOUT2_DIVIDE   (5),       // 141.875 MHz
 	.CLKOUT0_PHASE    (0.0),
 	.CLKOUT1_PHASE    (0.0),
 	.CLKOUT2_PHASE    (0.0),
-	.CLKOUT3_DIVIDE   (50),      // 28.375 MHz, delayed
-	.CLKOUT3_PHASE    (31.5),
+	.CLKOUT3_DIVIDE   (25),      // 28.375 MHz, delayed
+	.CLKOUT3_PHASE    (32.4),
 	.STARTUP_WAIT     ("FALSE")
 ) mmcm (
 	.CLKIN1   (clk_50),
