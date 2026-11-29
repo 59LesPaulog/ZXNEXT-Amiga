@@ -110,8 +110,8 @@ You need **Vivado** (free edition, Artix-7 device support only) and its free
    vivado -mode batch -source build.tcl
    ```
 
-   Or double-click `vivado\build_windows.bat`, which builds both cores
-   (the AGA one is still work in progress).
+   For the AGA core add `-tclargs aga` (output `vivado\build_aga\amiganext_aga.bit`).
+   `vivado\build_windows.bat` builds both cores in one go.
 3. It takes roughly 20 to 40 minutes. At the end it prints
    `AmigaNext: worst setup slack ...` and writes
    `vivado\build\amiganext.bit`. Timing, utilisation and DRC reports are in
