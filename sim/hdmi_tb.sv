@@ -1,0 +1,119 @@
+// Unit test for next/hdmi_576p.v: a line-doubled Amiga-like source at
+// 28.375 MHz (908 clocks per line, 624 lines) into the 27 MHz 576p output.
+// Clock periods keep the exact 227:216 ratio of the hardware clocks.
+//   sim/hdmi_test.sh
+`timescale 1ps/1ps
+
+module ODDR #(parameter DDR_CLK_EDGE = "SAME_EDGE", parameter INIT = 1'b0, parameter SRTYPE = "ASYNC")
+	(output Q, input C, input CE, input D1, input D2, input R, input S);
+	reg d1 = 0, d2 = 0;
+	always @(posedge C) begin d1 <= D1; d2 <= D2; end
+	assign Q = C ? d1 : d2;
+endmodule
+
+module OBUFDS #(parameter IOSTANDARD = "") (input I, output O, output OB);
+	assign O = I; assign OB = ~I;
+endmodule
+
+module hdmi_tb;
+
+reg clk_sys = 0, clk_pix = 0, clk_x5 = 0;
+always #17280 clk_sys = ~clk_sys;                  // 34.56 ns  (216 units)
+initial forever begin                               // 36.32 ns  (227 units), x5 aligned
+	repeat (5) begin #3632 clk_x5 = ~clk_x5; end
+	clk_pix = ~clk_pix;
+end
+
+// ---------------------------------------------------------------- source
+localparam HT = 908, VT = 624, HDE = 80, VDE = 30, NX = 754, NY = 566;
+reg [10:0] hc = 0; reg [9:0] vc = 0;
+always @(posedge clk_sys) begin
+	hc <= (hc == HT - 1) ? 11'd0 : hc + 1'd1;
+	if (hc == HT - 1) vc <= (vc == VT - 1) ? 10'd0 : vc + 1'd1;
+end
+wire        de_in = hc >= HDE && hc < HDE + NX && vc >= VDE && vc < VDE + NY;
+wire        vs_in = vc < 3;
+wire [9:0]  ly    = vc - VDE;
+wire [10:0] lx    = hc - HDE;
+wire [23:0] rgb_in = de_in ? {ly, lx, 3'b101} : 24'd0;
+
+reg rst = 1;
+initial #1000000 rst = 0;
+
+wire [3:0] tp, tn;
+hdmi_576p dut (
+	.clk_sys(clk_sys), .rgb_in(rgb_in), .de_in(de_in), .vs_in(vs_in),
+	.pcm_l(16'h1234), .pcm_r(16'h5678), .pcm_ce(hc == 0), .dvi_mode(1'b0),
+	.clk_pix(clk_pix), .clk_x5(clk_x5), .rst(rst), .tmds_p(tp), .tmds_n(tn));
+
+// ---------------------------------------------------------------- checks
+integer frames = 0, errs = 0, pix_ok = 0, ser_ok = 0, ser_bad = 0;
+integer hcnt = 0, lcnt = 0, hs_len = 0, vs_lines = 0, de_lines = 0, de_px = 0;
+integer line_len = 0, last_line_len = 0, frame_lines = 0;
+reg hs_d = 0, vs_d = 0, de_d = 0;
+reg [9:0] hp = 0, vp = 0;
+
+// the registered outputs correspond to the previous clock's h/v
+always @(posedge clk_pix) begin
+	hp <= dut.h; vp <= dut.v;
+	hs_d <= dut.hs_o; vs_d <= dut.vs_o; de_d <= dut.de_o;
+	hcnt <= hcnt + 1;
+	if (dut.hs_o && !hs_d) begin
+		if (frames >= 2 && hcnt != 864) begin errs = errs + 1; if (errs < 10) $display("line length %0d", hcnt); end
+		hcnt <= 1; lcnt <= lcnt + 1;
+	end
+	if (dut.vs_o && !vs_d) begin
+		if (frames >= 2) begin
+			if (lcnt != 624) begin errs = errs + 1; $display("frame %0d: %0d lines", frames, lcnt); end
+			if (de_lines != 576) begin errs = errs + 1; $display("frame %0d: %0d DE lines", frames, de_lines); end
+		end
+		frames <= frames + 1; lcnt <= 0; de_lines <= 0;
+	end
+	if (dut.de_o && !de_d) de_lines <= de_lines + 1;
+	if (frames >= 2 && dut.de_o) begin
+		if (vp < NY) begin
+			if (dut.rgb_o !== {vp, 11'(hp + 17), 3'b101}) begin
+				errs = errs + 1;
+				if (errs < 10) $display("pixel (%0d,%0d) = %h want %h", hp, vp, dut.rgb_o, {vp, 11'(hp + 17), 3'b101});
+			end
+			else pix_ok = pix_ok + 1;
+		end
+		else if (dut.rgb_o !== 0) errs = errs + 1;
+	end
+end
+
+// serialiser: rebuild 10-bit words (LSB first) from the pins, sampling both
+// x5 edges; at the clock channel's word boundary compare with the encoder
+// output at each possible pipeline delay.
+reg [9:0] w0 = 0, w1 = 0, w2 = 0, w3 = 0;
+always @(posedge clk_x5 or negedge clk_x5) begin
+	#1;  // after the ODDR output settles
+	w0 = {tp[0], w0[9:1]}; w1 = {tp[1], w1[9:1]}; w2 = {tp[2], w2[9:1]}; w3 = {tp[3], w3[9:1]};
+	if (frames >= 1 && w3 == 10'b0000011111) begin
+		bounds = bounds + 1;
+		for (d = 0; d < 4; d = d + 1) if (w0 == e0[d] && w1 == e1[d] && w2 == e2[d]) hit[d] = hit[d] + 1;
+	end
+end
+reg [9:0] e0 [0:3], e1 [0:3], e2 [0:3];
+integer d, bounds = 0, k, d2;
+integer hit [0:3];
+initial for (d = 0; d < 4; d = d + 1) hit[d] = 0;
+always @(posedge clk_pix) begin
+	e0[0] <= dut.tmds0; e1[0] <= dut.tmds1; e2[0] <= dut.tmds2;
+	for (k = 1; k < 4; k = k + 1) begin e0[k] <= e0[k-1]; e1[k] <= e1[k-1]; e2[k] <= e2[k-1]; end
+end
+always @* begin
+	ser_ok = 0;
+	for (d = 0; d < 4; d = d + 1) if (hit[d] > ser_ok) ser_ok = hit[d];
+	ser_bad = bounds - ser_ok;
+end
+
+initial begin
+	#(64'd90_000_000_000);
+	$display("frames %0d  boundaries %0d  pixels ok %0d  serial words ok %0d bad %0d  errors %0d", frames, bounds, pix_ok, ser_ok, ser_bad, errs);
+	if (errs == 0 && frames >= 3 && pix_ok > 800000 && ser_bad == 0 && ser_ok > 100000) $display("HDMI576 PASS");
+	else $display("HDMI576 FAIL");
+	$finish;
+end
+
+endmodule

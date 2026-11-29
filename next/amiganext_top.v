@@ -87,15 +87,17 @@ assign bus_int_n_o  = 1'b1;
 assign flash_cs_n_o = 1'b1;
 
 // ------------------------------------------------------------------ clocks
-wire clk_sys, clk_114, clk_tmds, clk_ph, locked;
+wire clk_sys, clk_114, clk_ph, clk_pix, clk_pix5, locked, locked_hdmi;
 
 clocks clocks
 (
 	.clk_50  (clock_50_i),
 	.clk_sys (clk_sys),
 	.clk_114 (clk_114),
-	.clk_tmds(clk_tmds),
 	.clk_ph  (clk_ph),
+	.clk_pix (clk_pix),
+	.clk_pix5(clk_pix5),
+	.locked_hdmi(locked_hdmi),
 	.locked  (locked)
 );
 
@@ -213,21 +215,19 @@ generate for (gi = 0; gi < 4; gi = gi + 1) begin : vga_bits
 end endgenerate
 
 // ------------------------------------------------------------------ HDMI (video + audio)
-hdmi_out hdmi
+hdmi_576p hdmi
 (
-	.clk     (clk_sys),
-	.clk5x   (clk_tmds),
-	.rst     (reset),
-	.r       (osd_rgb[23:16]),
-	.g       (osd_rgb[15:8]),
-	.b       (osd_rgb[7:0]),
-	.de      (osd_de),
-	.hs      (osd_hs),
-	.vs      (osd_vs),
-	.audio_ce(pcm_ce),
-	.audio_l (pcm_l),
-	.audio_r (pcm_r),
+	.clk_sys (clk_sys),
+	.rgb_in  (osd_rgb),
+	.de_in   (osd_de),
+	.vs_in   (osd_vs),
+	.pcm_l   (pcm_l),
+	.pcm_r   (pcm_r),
+	.pcm_ce  (pcm_ce),
 	.dvi_mode(misc[2]),
+	.clk_pix (clk_pix),
+	.clk_x5  (clk_pix5),
+	.rst     (~locked_hdmi),        // picture stays up through core resets
 	.tmds_p  (hdmi_p_o),
 	.tmds_n  (hdmi_n_o)
 );

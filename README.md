@@ -88,12 +88,19 @@ in practice (FAT32 file limit is 4 GB).
 
 ## HDMI
 
-HDMI now carries 48 kHz stereo audio as standard data-island packets
-(audio samples, clock regeneration, and AVI / audio / product infoframes).
-The video timing is the Amiga's own 31 kHz progressive picture (908 x 625 at
-28.375 MHz, 50 Hz PAL), so the AVI infoframe says "no standard mode" rather
-than claiming 576p. If a TV refuses the signal, turn **HDMI audio off** in
-the menu: that sends plain DVI, which some displays are more relaxed about.
+The HDMI output is standard **720 x 576p 50 Hz** (CEA-861 mode 17, 27 MHz
+pixel clock): the same mode the Next's own core uses, so any TV that shows the
+Next will show this. It runs from its own PLL and stays up even while the
+Amiga is held in reset. The Amiga's line-doubled picture has exactly the same
+32 us line period, so each line goes through a 4-line buffer (no frame
+buffer, no lag); the central 720 of the 754 Amiga pixels are shown.
+
+Audio is 48 kHz stereo in standard data-island packets (audio samples, clock
+regeneration, AVI / audio / product infoframes). If a TV refuses the signal,
+turn **HDMI audio off** in the menu: that sends plain DVI.
+
+`sim/hdmi_test.sh` checks the 576p path at the real clock ratio (timing,
+every pixel, and the serialised TMDS words).
 
 ## Building (Windows)
 

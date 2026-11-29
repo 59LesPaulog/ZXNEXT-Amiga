@@ -14,7 +14,8 @@ module hdmi_tx
 #(
 	parameter real VIDEO_RATE = 28.375E6,
 	parameter int  VIDEO_RATE_HZ = 28375000,
-	parameter int  AUDIO_RATE = 48000
+	parameter int  AUDIO_RATE = 48000,
+	parameter int  VIC = 0              // CEA-861 video code (0 = none)
 )
 (
 	input  logic        clk,          // pixel clock
@@ -136,7 +137,7 @@ assign audio_word[0] = audio_l;
 assign audio_word[1] = audio_r;
 
 packet_picker #(
-	.VIDEO_ID_CODE(0),                   // not a CEA-861 mode
+	.VIDEO_ID_CODE(VIC),
 	.VIDEO_RATE(VIDEO_RATE),
 	.VIDEO_RATE_HZ(VIDEO_RATE_HZ),
 	.IT_CONTENT(1'b1),

@@ -1,0 +1,16 @@
+#!/bin/bash
+# Unit test of the 576p HDMI output (next/hdmi_576p.v) with its real clock ratio.
+set -e
+cd "$(dirname "$0")"
+ROOT=..
+VR=$(python3 -c "import verilator,os;print(os.path.dirname(verilator.__file__))" 2>/dev/null || true)
+VERILATOR=${VERILATOR:-$( [ -n "$VR" ] && echo "$VR/bin/verilator" || echo verilator )}
+[ -n "$VR" ] && export VERILATOR_ROOT=$VR
+H=$ROOT/next/hdmi
+$VERILATOR --binary --timing -j 8 -O3 --top-module hdmi_tb -Mdir build/obj_hdmi \
+  -Wno-fatal -Wno-lint -Wno-style -Wno-WIDTH -Wno-TIMESCALEMOD -Wno-MULTIDRIVEN \
+  hdmi_tb.sv $ROOT/next/hdmi_576p.v $H/packet_assembler.sv $H/packet_picker.sv \
+  $H/audio_clock_regeneration_packet.sv $H/audio_sample_packet.sv $H/audio_info_frame.sv \
+  $H/auxiliary_video_information_info_frame.sv $H/source_product_description_info_frame.sv \
+  $H/tmds_channel.sv $H/hdmi_tx.sv -CFLAGS "-std=c++20 -fcoroutines" > build/verilator_hdmi.log 2>&1 || { tail -30 build/verilator_hdmi.log; exit 1; }
+./build/obj_hdmi/Vhdmi_tb
