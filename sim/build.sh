@@ -45,7 +45,7 @@ if [ ! -x build/mkimg ]; then
   sed -i 's/^#define FF_USE_MKFS\t\t0/#define FF_USE_MKFS\t\t1/; s/^#define FF_FS_TINY\t\t1/#define FF_FS_TINY\t\t0/' build/hostfat/ffconf.h
   gcc -O1 -Ibuild/hostfat -o build/mkimg mkimg.c build/hostfat/ff.c build/hostfat/ffunicode.c
 fi
-./build/mkimg build/sd.img 64 /amiga/kick.rom=build/kick.rom /amiga/test.adf=build/test.adf /amiga/test.hdf=build/test.hdf /amiga/amiganext.cfg=build/amiganext.cfg >/dev/null
+./build/mkimg build/sd.img 64 /amiga/kick.rom=build/kick.rom /amiga/test.adf=build/test.adf /amiga/test.hdf=build/test.hdf /amiga/amiganext.cfg=build/amiganext.cfg /amiga/amiganext_aga.cfg=build/amiganext.cfg >/dev/null
 cp $ROOT/fw/build/fw.hex build/fw.hex
 cp $ROOT/rtl/fx68k/*.mem build/
 # Verilator cannot mix blocking/non-blocking writes to fields of unpacked
@@ -55,7 +55,7 @@ CPU="$ROOT/next/cpu68k.v build/fx68k.sv $ROOT/rtl/fx68k/fx68kAlu.sv $ROOT/rtl/fx
 RUNARG=""
 if [ -n "$AGA" ]; then
   # A1200 build: TG68K (converted from VHDL with GHDL) instead of fx68k
-  [ -f build/tg68k.v ] || $ROOT/tools/tg68k_verilog.sh build/tg68k.v
+  if [ ! -f build/tg68k.v ] || [ -n "$(find $ROOT/rtl/tg68k $ROOT/tools/tg68k_verilog.sh -newer build/tg68k.v)" ]; then $ROOT/tools/tg68k_verilog.sh build/tg68k.v; fi
   CPU="$ROOT/next/cpu_tg68k.v build/tg68k.v"
   SIMDEFS="$SIMDEFS -DAMIGA_AGA -DTG68K_FIXED_GENERICS"
   RUNARG=aga

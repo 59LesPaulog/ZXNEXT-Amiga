@@ -53,11 +53,14 @@ static char hd_path[2][160];
 
 static const char *search_dirs[] = { "/amiga", "/machines/amiga", "" };
 
+// each core keeps its own settings
+static const char *cfg_name(void) { return aga_build ? "/amiga/amiganext_aga.cfg" : "/amiga/amiganext.cfg"; }
+
 static void cfg_save(void)
 {
 	FIL f; UINT n; char line[200];
 	f_mkdir("/amiga");
-	if (f_open(&f, "/amiga/amiganext.cfg", FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
+	if (f_open(&f, cfg_name(), FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
 	snprintf_(line, sizeof(line), "kick=%s\n", kick_path);                f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "df0=%s\n", df[0].name);                f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "df1=%s\n", df[1].name);                f_write(&f, line, strlen(line), &n);
@@ -76,7 +79,7 @@ static void cfg_load(char *df0, char *df1)
 {
 	FIL f; UINT n;
 	df0[0] = df1[0] = 0;
-	if (f_open(&f, "/amiga/amiganext.cfg", FA_READ) != FR_OK) return;
+	if (f_open(&f, cfg_name(), FA_READ) != FR_OK) return;
 	char data[900];
 	f_read(&f, data, sizeof(data) - 1, &n);
 	data[n] = 0;
@@ -186,8 +189,9 @@ static int find_kickstart(void)
 {
 	if (kick_path[0] && upload_kickstart(kick_path)) return 1;
 	static const char *names[] = { "kick.rom", "KICK.ROM", "kick13.rom", "kick31.rom" };
+	static const char *names_aga[] = { "kick_a1200.rom", "kick31.rom", "kick.rom", "KICK.ROM" };
 	for (int d = 0; d < 3; d++) for (int i = 0; i < 4; i++) {
-		char p[64]; snprintf_(p, sizeof(p), "%s/%s", search_dirs[d], names[i]);
+		char p[64]; snprintf_(p, sizeof(p), "%s/%s", search_dirs[d], aga_build ? names_aga[i] : names[i]);
 		if (upload_kickstart(p)) { strlcpy_(kick_path, p, sizeof(kick_path)); return 1; }
 	}
 	return 0;

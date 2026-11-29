@@ -6,7 +6,7 @@ from the same source:
 
 - **AmigaNext** (A500): cycle-exact 68000 (fx68k), OCS/ECS. Ready to build.
 - **AmigaNext AGA** (A1200): 68020 (TG68K), AGA, 2 MB chip + 1 MB fast RAM.
-  Work in progress: boots in simulation, one hard-disk bug still open.
+  Passes the same simulation; whether it fits the XC7A35T is not yet known.
 
 Only one CPU fits in the XC7A35T next to the chipset, so the two machines
 are separate cores; install both in different flash slots.
@@ -153,6 +153,14 @@ The Next keeps extra cores in flash slots 8 to 31 and installs them from
    flash. Then start it from the same menu.
 5. Rebuilt the core? Copy the new `core.bit` over the old one; the updater
    marks the slot with `*` and offers to upgrade it.
+
+The AGA core installs the same way from its own folder, e.g.
+`/machines/amigaaga/core.bit` with `name=Amiga 1200`. It keeps its settings in
+`/amiga/amiganext_aga.cfg` and looks for `kick_a1200.rom`, then `kick31.rom`,
+then `kick.rom`, so both cores can share `/amiga/` with different ROMs.
+
+From NextZXOS you can also start an installed core with `.CORE AMIGA` (the
+8.3 name of its folder under `/machines`).
 
 Inside the core, **hold Reset for 2 seconds** to go back to NextZXOS.
 
