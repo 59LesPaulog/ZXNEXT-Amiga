@@ -35,7 +35,7 @@ images, CD32/CDTV, Toccata, RTG. AGA and the 68020 are in the AGA core.
 ## SD card layout
 
 ```
-/machines/amiga/core.bit    the core (see "Installing")
+/machines/amiga/core3.bit   the core (see "Installing"; KS3 / Issue 5 name)
 /machines/amiga/core.cfg    one line: name=Amiga 500
 /amiga/kick.rom             your Kickstart ROM (not supplied)
 /amiga/rom.key              only for Amiga Forever encrypted ROMs
@@ -144,18 +144,20 @@ The Next keeps extra cores in flash slots 8 to 31 and installs them from
 `/machines/<name>/core.bit` with its Extra Cores updater:
 
 1. On the SD card create `/machines/amiga/` and copy
-   `vivado\build\amiganext.bit` there as **`core.bit`**.
+   `vivado\build\amiganext.bit` there as **`core3.bit`**. The firmware picks
+   the file by board: `core.bit` for Issue 2 boards, `core2.bit` for Issue 4
+   (KS2) and `core3.bit` for Issue 5 (KS3).
 2. In the same folder create `core.cfg` containing the line
    `name=Amiga 500`.
 3. Put your Kickstart in `/amiga/kick.rom` (and any `.adf` / `.hdf` files in `/amiga/`).
 4. Hard reset the Next while holding **C**. The Extra Cores module starts;
    press **SPACE**, pick the Amiga core and a free slot, and let it write the
    flash. Then start it from the same menu.
-5. Rebuilt the core? Copy the new `core.bit` over the old one; the updater
+5. Rebuilt the core? Copy the new `core3.bit` over the old one; the updater
    marks the slot with `*` and offers to upgrade it.
 
 The AGA core installs the same way from its own folder, e.g.
-`/machines/amigaaga/core.bit` with `name=Amiga 1200`. It keeps its settings in
+`/machines/amigaaga/core3.bit` with `name=Amiga 1200`. It keeps its settings in
 `/amiga/amiganext_aga.cfg` and looks for `kick_a1200.rom`, then `kick31.rom`,
 then `kick.rom`, so both cores can share `/amiga/` with different ROMs.
 
