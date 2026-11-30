@@ -587,6 +587,9 @@ static int handle_sec_req(void)
 	cd_data_lba_last = cd_head_lba = rl;
 	block_write(CS_SEC, secbuf, SECTOR_BYTES);
 	push_subcode((uint32_t)rl);
+#ifdef SIM
+	{ static uint32_t n, t0; if (!n) t0 = millis(); if (++n == 65) { printf_("cd32: 64 sectors in %u ms\n", millis() - t0); n = 0; } }
+#endif
 	if (at_end) cd_data_lba_base = cd_data_lba_end = -1;
 	return 1;
 }

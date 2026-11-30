@@ -26,6 +26,15 @@ struct SdCard {
 	// write state
 	int wr_state = 0; uint32_t wr_lba = 0; int wr_count = 0; uint8_t wr_buf[512];
 	uint64_t reads = 0, writes = 0;
+	bool mb = false; uint32_t mb_lba = 0;           // CMD18 multi-block read in progress
+	void queue_block(uint32_t lba) {
+		queue(0xFF); queue(0xFE);
+		uint8_t b[512]; memset(b, 0, 512);
+		fseek(img, (long)lba * 512, SEEK_SET); if (fread(b, 1, 512, img) != 512) {}
+		for (int i = 0; i < 512; i++) queue(b[i]);
+		queue(0x12); queue(0x34);
+		reads++;
+	}
 
 	void queue(uint8_t b) { out.push_back(b); }
 	void command(uint8_t c, uint32_t arg) {
@@ -49,6 +58,8 @@ struct SdCard {
 			queue(0x12); queue(0x34);
 			reads++;
 			break; }
+		case 18: queue(0x00); mb = true; mb_lba = arg; queue_block(mb_lba++); break;
+		case 12: out.clear(); mb = false; queue(0xFF); queue(0x00); queue(0x00); queue(0x00); queue(0xFF); break;
 		case 24: queue(0x00); wr_state = 1; wr_lba = arg; break;
 		default: queue(0x04); break;                    // illegal command
 		}
@@ -73,6 +84,7 @@ struct SdCard {
 		}
 	}
 	void load_tx() {
+		if (out.empty() && mb) queue_block(mb_lba++);
 		if (!out.empty()) { tx = out.front(); out.erase(out.begin()); } else tx = 0xFF;
 		tx_bits = 0;
 	}

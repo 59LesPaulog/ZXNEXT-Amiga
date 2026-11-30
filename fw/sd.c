@@ -70,14 +70,49 @@ static int wait_token(void)
 	return r == 0xFE;
 }
 
+// a 512-byte data block plus CRC through the hardware burst receiver
+static void rx_block(uint8_t *buf)
+{
+	SPI_BURST = 514;
+	if (((uint32_t)buf & 3) == 0) {
+		uint32_t *w = (uint32_t *)buf;
+		for (int i = 0; i < 128; i++) w[i] = SPI_BURST;
+	}
+	else for (int i = 0; i < 512; i += 4) {
+		uint32_t v = SPI_BURST;
+		buf[i] = v; buf[i + 1] = v >> 8; buf[i + 2] = v >> 16; buf[i + 3] = v >> 24;
+	}
+	(void)SPI_BURST;                  // CRC
+}
+
 int sd_read(uint32_t lba, uint8_t *buf)
 {
 	cs(1);
 	if (cmd(17, sd_hc ? lba : lba << 9) != 0 || !wait_token()) { cs(0); return 0; }
-	for (int i = 0; i < 512; i++) buf[i] = xfer(0xFF);
-	xfer(0xFF); xfer(0xFF);           // CRC
+	rx_block(buf);
 	cs(0);
 	return 1;
+}
+
+// consecutive blocks: one CMD18 stream, ended with CMD12
+static int sd_read_multi(uint32_t lba, uint8_t *buf, uint32_t count)
+{
+	cs(1);
+	if (cmd(18, sd_hc ? lba : lba << 9) != 0) { cs(0); return 0; }
+	int ok = 1;
+	for (; count; count--, buf += 512) {
+		if (!wait_token()) { ok = 0; break; }
+		rx_block(buf);
+	}
+	xfer(0xFF);
+	xfer(0x4C); xfer(0); xfer(0); xfer(0); xfer(0); xfer(0x61);   // CMD12
+	xfer(0xFF);                                                    // stuff byte
+	uint8_t r = 0xFF;
+	for (int i = 0; i < 10 && (r = xfer(0xFF)) == 0xFF; i++) ;
+	uint32_t t = millis();
+	while (xfer(0xFF) != 0xFF && millis() - t < 200) ;            // busy
+	cs(0);
+	return ok && r == 0;
 }
 
 int sd_write(uint32_t lba, const uint8_t *buf)
@@ -101,8 +136,8 @@ DSTATUS disk_initialize(BYTE pdrv) { (void)pdrv; return sd_init() ? 0 : STA_NOIN
 DRESULT disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count)
 {
 	(void)pdrv;
-	for (; count; count--, sector++, buff += 512) if (!sd_read(sector, buff)) return RES_ERROR;
-	return RES_OK;
+	if (count > 1) return sd_read_multi(sector, buff, count) ? RES_OK : RES_ERROR;
+	return sd_read(sector, buff) ? RES_OK : RES_ERROR;
 }
 
 DRESULT disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count)

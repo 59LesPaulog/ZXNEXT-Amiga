@@ -120,6 +120,42 @@ got2:	move.b	#0x60, 0x24(%a4)        // stop streaming
 	move.b	#0x31, %d2
 	cmp.b	%d2, %d0              // '1'
 	bne	fail
+	// ---- 6: stream LBA 30.. at 2x for the firmware's throughput log
+	move.w	#6, 6(%a6)
+	lea	0x20200, %a0
+	move.l	#0, %d0
+	move.b	0x19(%a4), %d0          // TX index
+	adda.l	%d0, %a0
+	move.b	#0x34, (%a0)+           // PLAY/READ, sequence 3: 00:02:30 .. 00:20:00
+	move.b	#0x00, (%a0)+
+	move.b	#0x02, (%a0)+
+	move.b	#0x30, (%a0)+
+	move.b	#0x00, (%a0)+
+	move.b	#0x20, (%a0)+
+	move.b	#0x00, (%a0)+
+	move.b	#0x80, (%a0)+
+	move.b	#0x40, (%a0)+           // double speed
+	move.b	#0x00, (%a0)+
+	move.b	#0x00, (%a0)+
+	move.b	#0x00, (%a0)+
+	move.b	#0xB9, (%a0)+           // checksum
+	add.b	#13, %d0
+	move.b	%d0, 0x1D(%a4)
+	move.l	#400000, %d1
+wt2:	move.b	0x19(%a4), %d3
+	cmp.b	%d0, %d3
+	beq	sent2
+	sub.l	#1, %d1
+	bne	wt2
+	bra	fail
+sent2:	move.b	#0x6C, 0x24(%a4)
+	move.l	#10, %d4                // re-arm all 16 slots 10 times (160 sectors)
+rearm:	move.w	#0xFFFF, 0x20(%a4)
+wpbx:	move.w	0x20(%a4), %d0
+	bne	wpbx
+	sub.l	#1, %d4
+	bne	rearm
+	move.b	#0x60, 0x24(%a4)
 	move.w	#0xCD32, (%a6)
 	move.w	#0x00f0, 0x180(%a5)
 	bra	done

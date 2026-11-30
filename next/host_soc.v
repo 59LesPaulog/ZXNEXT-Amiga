@@ -166,6 +166,14 @@ reg  [7:0] spi_sr = 0;
 reg  [3:0] spi_bits = 0;
 reg        spi_busy = 0;
 
+// SPI burst receive (SD data blocks): the engine clocks out 0xFF bytes back
+// to back and packs them into 32-bit words (first byte in bits 7:0) that the
+// CPU reads from register 0x18; a read waits until a word is ready.
+reg  [9:0] burst_n = 0;          // bytes still to clock
+reg  [1:0] bidx = 0;
+reg [31:0] bacc = 0, bout = 0;
+reg        bout_v = 0, bpend = 0;
+
 // ---------------------------------------------------------------- UART (115200 8N1)
 reg  [9:0] uart_sr = 10'h3FF;
 reg  [3:0] uart_n = 0;
@@ -218,6 +226,29 @@ always @(posedge clk) begin
 		else spi_cnt <= spi_cnt + 8'd1;
 	end
 
+	// burst: capture the finished byte, start the next one
+	if (bpend && !spi_busy) begin
+		bpend <= 0;
+		if (bidx == 2'd3 || burst_n == 0) begin
+			// a full word, or the last bytes of the burst
+			bout   <= (bidx == 2'd0) ? {24'd0, spi_sr} :
+			          (bidx == 2'd1) ? {16'd0, spi_sr, bacc[7:0]} :
+			          (bidx == 2'd2) ? {8'd0, spi_sr, bacc[15:0]} : {spi_sr, bacc[23:0]};
+			bout_v <= 1;
+			bidx   <= 0;
+		end
+		else begin
+			bacc[bidx*8 +: 8] <= spi_sr;
+			bidx <= bidx + 2'd1;
+		end
+	end
+	else if (!bpend && !spi_busy && burst_n != 0 && (!bout_v || (bidx != 2'd3 && burst_n != 10'd1))) begin
+		spi_sr <= 8'hFF; sd_mosi <= 1'b1;
+		spi_bits <= 0; spi_cnt <= 0; spi_busy <= 1;
+		bpend <= 1;
+		burst_n <= burst_n - 10'd1;
+	end
+
 	// UART
 	if (uart_busy) begin
 		if (uart_div == 8'd245) begin
@@ -238,7 +269,7 @@ always @(posedge clk) begin
 		default: ;
 	endcase
 
-	if (mem_valid & sel_io & ~io_ack & ~mem_ready & (hst == 0)) begin
+	if (mem_valid & sel_io & ~io_ack & ~mem_ready & (hst == 0) & ~(~|mem_wstrb & (reg_a == 6'h18) & ~bout_v)) begin
 		if (|mem_wstrb) begin
 			case (reg_a)
 				6'h00: {io_osd, io_fpga, io_uio} <= mem_wdata[2:0];
@@ -261,6 +292,7 @@ always @(posedge clk) begin
 				6'h0F: {tst_fast, tst_addr} <= {mem_wdata[24], mem_wdata[23:1]};   // byte address, [24] fast block
 				6'h10: begin tst_wdata <= mem_wdata[15:0]; tst_we <= 1; tst_req_t <= ~tst_req_t; end
 				6'h11: begin tst_we <= 0; tst_req_t <= ~tst_req_t; end
+				6'h18: begin burst_n <= mem_wdata[9:0]; bidx <= 0; bout_v <= 0; end
 				6'h13: ak_cs <= mem_wdata[3:0];
 				6'h14: begin ak_din <= mem_wdata[15:0]; ak_wr <= 1; end
 				6'h16: begin cdda_din <= mem_wdata[15:0]; cdda_wr <= 1; end
@@ -292,6 +324,7 @@ always @(posedge clk) begin
 				6'h11: mem_rdata_io <= {31'd0, tst_req_t ^ tst_ack_t};
 				6'h14: begin mem_rdata_io <= {16'd0, ak_dout}; ak_rd <= 1; end   // the byte, then pop
 				6'h15: mem_rdata_io <= {25'd0, ak_status};
+				6'h18: begin mem_rdata_io <= bout; bout_v <= 0; end
 				default: mem_rdata_io <= 32'd0;
 			endcase
 			io_ack <= 1;
