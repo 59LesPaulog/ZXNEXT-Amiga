@@ -14,7 +14,7 @@
 #include "cdimg.h"
 #include "cd32.h"
 
-#define VERSION "AmigaNext 0.12"
+#define VERSION "AmigaNext 0.12.1"
 
 static FATFS fs;
 static int sd_mounted;
@@ -509,6 +509,11 @@ static void draw_menu(void)
 		if (!sd_mounted) draw_footer("No SD card / FAT32", 1);
 		else if (cd32 && !cd32_kick[0]) draw_footer("Put cd32.rom in /amiga/", 1);
 		else if (!cd32 && !kick_path[0]) draw_footer("Put kick.rom in /amiga/", 1);
+		else if ((menu_sel == MI_HD0 || menu_sel == MI_HD1) && ide_present(menu_sel - MI_HD0)) {
+			uint32_t c, e; ide_stats(&c, &e);
+			snprintf_(v, sizeof(v), "IDE %u cmds %u errs  Del eject", (unsigned)c, (unsigned)e);
+			draw_footer(v, e != 0);
+		}
 		else if (menu_sel <= MI_HD1) draw_footer(cd32 && menu_sel == MI_DF1 ? "Enter choose CD   Del eject" : "Enter choose   Del eject", 0);
 		else if (menu_sel >= MI_MACHINE && menu_sel <= MI_CPU && menu_sel != MI_KICK) draw_footer("\x1e \x1f change   Esc close", 0);
 		else draw_footer("Enter select   Esc close", 0);

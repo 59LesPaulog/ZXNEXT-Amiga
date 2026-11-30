@@ -7,6 +7,7 @@
 // units 0/1 = primary master/slave, 2/3 = secondary master/slave
 int  ide_open(int unit, const char *path);   // path NULL/"" = no disk
 int  ide_present(int unit);
+void ide_stats(uint32_t *cmds, uint32_t *errs);   // commands served, failed
 const char *ide_name(int unit);
 void ide_poll(void);
 uint16_t ide_check(void);
