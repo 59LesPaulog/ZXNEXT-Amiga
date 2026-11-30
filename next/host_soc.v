@@ -66,7 +66,18 @@ module host_soc #(
 	output reg        tst_fast = 0,
 	output reg        tst_we = 0,
 	output reg [15:0] tst_wdata = 0,
-	input      [15:0] tst_rdata
+	input      [15:0] tst_rdata,
+
+	// CD32 (AGA build): Akiko host bridge and CD audio FIFO
+	output reg  [3:0] ak_cs = 0,
+	output reg        ak_wr = 0,
+	output reg        ak_rd = 0,
+	output reg [15:0] ak_din = 0,
+	input      [15:0] ak_dout,
+	input       [6:0] ak_status,
+	output reg        cdda_wr = 0,
+	output reg [15:0] cdda_din = 0,
+	output reg        cdda_flush = 0
 );
 
 // ---------------------------------------------------------------- CPU
@@ -77,6 +88,7 @@ wire  [3:0] mem_wstrb;
 reg  [31:0] mem_rdata;
 
 picorv32 #(
+	.COMPRESSED_ISA    (1),          // RV32C: the firmware is ~25 % smaller
 	.ENABLE_COUNTERS   (1),
 	.ENABLE_COUNTERS64 (0),
 	.ENABLE_REGS_16_31 (1),
@@ -174,6 +186,10 @@ integer ch;
 always @(posedge clk) begin
 	io_ack    <= 0;
 	io_strobe <= 0;
+	ak_wr     <= 0;
+	ak_rd     <= 0;
+	cdda_wr   <= 0;
+	cdda_flush <= 0;
 
 	// PS/2 receive into FIFOs
 	for (ch = 0; ch < 2; ch = ch + 1)
@@ -245,6 +261,10 @@ always @(posedge clk) begin
 				6'h0F: {tst_fast, tst_addr} <= {mem_wdata[24], mem_wdata[23:1]};   // byte address, [24] fast block
 				6'h10: begin tst_wdata <= mem_wdata[15:0]; tst_we <= 1; tst_req_t <= ~tst_req_t; end
 				6'h11: begin tst_we <= 0; tst_req_t <= ~tst_req_t; end
+				6'h13: ak_cs <= mem_wdata[3:0];
+				6'h14: begin ak_din <= mem_wdata[15:0]; ak_wr <= 1; end
+				6'h16: begin cdda_din <= mem_wdata[15:0]; cdda_wr <= 1; end
+				6'h17: cdda_flush <= 1;
 				default: ;
 			endcase
 			// host data writes ack when the transfer finishes; SPI writes ack at once
@@ -270,6 +290,8 @@ always @(posedge clk) begin
 				6'h0E: mem_rdata_io <= ms;
 				6'h10: mem_rdata_io <= {16'd0, tst_rdata};
 				6'h11: mem_rdata_io <= {31'd0, tst_req_t ^ tst_ack_t};
+				6'h14: begin mem_rdata_io <= {16'd0, ak_dout}; ak_rd <= 1; end   // the byte, then pop
+				6'h15: mem_rdata_io <= {25'd0, ak_status};
 				default: mem_rdata_io <= 32'd0;
 			endcase
 			io_ack <= 1;

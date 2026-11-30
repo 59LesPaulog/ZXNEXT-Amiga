@@ -3,10 +3,10 @@
 CC      := clang
 LD      := ld.lld
 OBJCOPY := llvm-objcopy
-TARGET  := --target=riscv32-unknown-elf -march=rv32im -mabi=ilp32
+TARGET  := --target=riscv32-unknown-elf -march=rv32imc -mabi=ilp32
 CFLAGS  := $(TARGET) -Os -ffreestanding -fno-common -fno-strict-aliasing -ffunction-sections -fdata-sections \
            $(EXTRA) -Wall -Wno-unused-function -Wno-initializer-overrides -Wno-empty-body -I. -Ifatfs -Iinclude
-SRCS    := main.c lib.c sd.c fdd.c osd.c input.c ide.c fatfs/ff.c fatfs/ffunicode.c
+SRCS    := main.c lib.c sd.c fdd.c osd.c input.c ide.c cdimg.c cd32.c fatfs/ff.c fatfs/ffunicode.c
 B       ?= build
 OBJS    := $(patsubst %.c,$(B)/%.o,$(SRCS)) $(B)/start.o
 

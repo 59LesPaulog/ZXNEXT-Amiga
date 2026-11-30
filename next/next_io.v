@@ -26,19 +26,68 @@ module next_joystick
 (
 	input            clk,
 	input            p1, p2, p3, p4, p6, p9,
+	input            md_en,          // Mega Drive pad scan (CD32 mode): pin 7 is driven as select
 	output reg       sel = 0,
-	output reg [5:0] joy_l = 0,
-	output reg [5:0] joy_r = 0
+	output reg       p7 = 1,
+	output reg [5:0] joy_l = 0,      // {fire2, fire1, up, down, left, right}
+	output reg [5:0] joy_r = 0,
+	output reg [4:0] ext_l = 0,      // Mega Drive extras {start|mode, A, X, Y, Z}
+	output reg [4:0] ext_r = 0
 );
-reg [4:0] cnt = 0;
+// Atari/2-button sticks: the two ports are multiplexed by sel, sampled half
+// way through each 32-clock select period.
+//
+// Mega Drive pads: each port gets a 2 ms slot.  Pin 7 is toggled 8 times
+// (12 us steps) at the start of the slot: high = directions, B, C; low = A,
+// Start (left/right read low on a pad); the 4th high of a 6-button pad gives
+// Z Y X Mode on the direction lines.  The rest of the slot keeps pin 7 high
+// so the pad's step counter resets (it needs 1.5 ms).
+reg  [4:0] cnt = 0;
+reg [15:0] t = 0;                    // slot time, 0..56749 (2 ms)
+reg  [8:0] sub = 0;                  // 0..339 within a 12 us step
+reg  [3:0] step = 0;                 // 0..7 toggling, 8 = idle until the slot ends
+reg  [5:0] cur;
+reg  [4:0] ext;
+reg        six;
+wire       mid  = (sub == 9'd300);
 always @(posedge clk) begin
-	cnt <= cnt + 5'd1;
-	if (cnt == 5'd15) begin
-		// sample half way through each select period
-		if (sel) joy_r <= ~{p9, p6, p1, p2, p3, p4};
-		else     joy_l <= ~{p9, p6, p1, p2, p3, p4};
+	if (!md_en) begin
+		p7  <= 1;
+		t   <= 0; sub <= 0; step <= 0;
+		cnt <= cnt + 5'd1;
+		if (cnt == 5'd15) begin
+			if (sel) joy_r <= ~{p9, p6, p1, p2, p3, p4};
+			else     joy_l <= ~{p9, p6, p1, p2, p3, p4};
+		end
+		if (cnt == 5'd31) sel <= ~sel;
 	end
-	if (cnt == 5'd31) sel <= ~sel;
+	else begin
+		t   <= (t == 16'd56749) ? 16'd0 : t + 16'd1;
+		sub <= (sub == 9'd339 || t == 16'd56749) ? 9'd0 : sub + 9'd1;
+		if (t == 16'd56749) step <= 0;
+		else if (sub == 9'd339 && step != 4'd8) step <= step + 4'd1;
+		if (t == 16'd56749) begin
+			sel <= ~sel;
+			if (sel) begin joy_r <= cur; ext_r <= ext; end
+			else     begin joy_l <= cur; ext_l <= ext; end
+		end
+		p7 <= (step < 4'd8) ? ~step[0] : 1'b1;
+		if (mid) case (step)
+			4'd0: begin cur <= ~{p9, p6, p1, p2, p3, p4}; ext <= 0; six <= 0; end
+			4'd1: if (!p3 && !p4) begin                 // a Mega Drive pad: A and Start
+			          ext[3] <= ~p6;                      // A
+			          ext[4] <= ~p9;                      // Start
+			      end
+			4'd5: six <= !p1 && !p2 && !p3 && !p4;
+			4'd6: if (six) begin
+			          ext[0] <= ~p1;                      // Z
+			          ext[1] <= ~p2;                      // Y
+			          ext[2] <= ~p3;                      // X
+			          if (!p4) ext[4] <= 1;              // Mode works as Start too
+			      end
+			default: ;
+		endcase
+	end
 end
 endmodule
 

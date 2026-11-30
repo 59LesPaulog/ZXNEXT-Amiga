@@ -24,6 +24,9 @@ if {$aga} {
 	# TG68K 68020 (VHDL) replaces fx68k
 	read_vhdl [list $root/rtl/tg68k/TG68K_Pack.vhd $root/rtl/tg68k/TG68K_ALU.vhd $root/rtl/tg68k/TG68KdotC_Kernel.vhd]
 	read_verilog $root/next/cpu_tg68k.v
+	# CD32: MiSTer's Akiko, its host bridge, NVRAM and the CD audio FIFO
+	read_verilog -sv [glob $root/rtl/cd32/*.v]
+	read_verilog $root/next/cd32.v
 	set defines [list AMIGA_AGA]
 } else {
 	read_verilog -sv [list \

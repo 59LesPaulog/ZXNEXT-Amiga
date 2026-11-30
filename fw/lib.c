@@ -79,6 +79,8 @@ void strlcat_(char *d, const char *s, size_t n)
 	if (l < n) strlcpy_(d + l, s, n - l);
 }
 
+uint8_t scratch[4096];
+
 void delay_ms(uint32_t ms)
 {
 	uint32_t t = millis();

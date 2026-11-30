@@ -103,8 +103,23 @@ wire        ram_req_t, ram_ack_t, ram_fast, ram_we, ram_u_n, ram_l_n;
 wire [23:1] ram_addr;
 wire [15:0] ram_wdata, ram_rdata;
 
+// CD32 (AGA build): Akiko on the CPU, its DMA on the SRAM CPU port
+wire        cd32_en = misc[4];
+wire        ak_cs, ak_rd, ak_wr, ak_uds, ak_lds, akiko_irq;
+wire  [7:1] ak_addr;
+wire [15:0] ak_din, ak_dout;
+wire  [3:0] hak_cs;
+wire        hak_wr, hak_rd, cdda_wr, cdda_flush;
+wire [15:0] hak_din, hak_dout, cdda_din;
+wire  [6:0] hak_status;
+wire [15:0] cdda_l, cdda_r;
+
 `ifdef AMIGA_AGA
 localparam AGA_BUILD = 1'b1;
+
+wire        t_req_t, t_ack_t, t_fast, t_we, t_u_n, t_l_n;
+wire [23:1] t_addr;
+wire [15:0] t_wdata, t_rdata;
 
 cpu_tg68k cpu
 (
@@ -125,6 +140,51 @@ cpu_tg68k cpu
 	.chip_rw    (cpu_rw),
 	.chip_dtack (chip_dtack_n),
 	.chip_ipl   (chip_ipl_n),
+	.ram_req_t  (t_req_t),
+	.ram_ack_t  (t_ack_t),
+	.ram_addr   (t_addr),
+	.ram_fast   (t_fast),
+	.ram_we     (t_we),
+	.ram_u_n    (t_u_n),
+	.ram_l_n    (t_l_n),
+	.ram_wdata  (t_wdata),
+	.ram_rdata  (t_rdata),
+	.nmi_addr   (nmi_addr),
+	.cd32_en    (cd32_en),
+	.ak_cs      (ak_cs),
+	.ak_rd      (ak_rd),
+	.ak_wr      (ak_wr),
+	.ak_uds     (ak_uds),
+	.ak_lds     (ak_lds),
+	.ak_addr    (ak_addr),
+	.ak_din     (ak_din),
+	.ak_dout    (ak_dout)
+);
+
+cd32 cd32
+(
+	.clk        (clk_sys),
+	.reset      (~cpu_rst_n),
+	.enable     (cd32_en),
+	.ntsc       (1'b0),
+	.ak_cs      (ak_cs),
+	.ak_rd      (ak_rd),
+	.ak_wr      (ak_wr),
+	.ak_uds     (ak_uds),
+	.ak_lds     (ak_lds),
+	.ak_addr    (ak_addr),
+	.ak_din     (ak_din),
+	.ak_dout    (ak_dout),
+	.irq        (akiko_irq),
+	.cpu_req_t  (t_req_t),
+	.cpu_ack_t  (t_ack_t),
+	.cpu_addr   (t_addr),
+	.cpu_fast   (t_fast),
+	.cpu_we     (t_we),
+	.cpu_u_n    (t_u_n),
+	.cpu_l_n    (t_l_n),
+	.cpu_wdata  (t_wdata),
+	.cpu_rdata  (t_rdata),
 	.ram_req_t  (ram_req_t),
 	.ram_ack_t  (ram_ack_t),
 	.ram_addr   (ram_addr),
@@ -134,11 +194,25 @@ cpu_tg68k cpu
 	.ram_l_n    (ram_l_n),
 	.ram_wdata  (ram_wdata),
 	.ram_rdata  (ram_rdata),
-	.nmi_addr   (nmi_addr)
+	.host_cs    (hak_cs),
+	.host_wr    (hak_wr),
+	.host_rd    (hak_rd),
+	.host_din   (hak_din),
+	.host_dout  (hak_dout),
+	.host_status(hak_status),
+	.cdda_wr    (cdda_wr),
+	.cdda_din   (cdda_din),
+	.cdda_flush (cdda_flush),
+	.cdda_l     (cdda_l),
+	.cdda_r     (cdda_r)
 );
 `else
 localparam AGA_BUILD = 1'b0;
 assign nmi_addr  = 32'd0;
+assign akiko_irq = 1'b0;
+assign hak_dout  = 16'd0;
+assign hak_status = 7'd0;
+assign {cdda_l, cdda_r} = 32'd0;
 // the SRAM controller's CPU port carries the firmware's RAM test instead
 assign ram_req_t = tst_req_t;
 assign ram_addr  = tst_addr;
@@ -206,6 +280,8 @@ wire  [7:0] red, green, blue;
 wire [14:0] ldata, rdata;
 wire        fdd_led;
 wire  [5:0] joy_l, joy_r;
+wire  [4:0] ext_l, ext_r;
+wire        joy_p7;
 
 minimig minimig
 (
@@ -256,8 +332,9 @@ minimig minimig
 	.ri           (1'b1),
 
 	// input: Next left port -> Amiga joystick port, right -> mouse port
-	._joy1        (~{10'd0, joy_r}),
-	._joy2        (~{10'd0, joy_l}),
+	// [10:6] CD32 pad: play, L (rev), R (fwd), green, yellow (Mega Drive Start/Mode, Y, Z, A, X)
+	._joy1        (~{5'd0, ext_r[4], ext_r[1], ext_r[0], ext_r[3], ext_r[2], joy_r}),
+	._joy2        (~{5'd0, ext_l[4], ext_l[1], ext_l[0], ext_l[3], ext_l[2], joy_l}),
 	._joy3        (16'hFFFF),
 	._joy4        (16'hFFFF),
 	.joya1        (16'd0),
@@ -318,6 +395,7 @@ minimig minimig
 	.ide_ena      (),
 	.ide_fast     (),
 	.ide_ext_irq  (1'b0),
+	.akiko_irq    (akiko_irq),
 	.ide_req      (ide_req),
 	.ide_address  (ide_addr),
 	.ide_write    (ide_wr),
@@ -380,11 +458,20 @@ next_joystick joy
 (
 	.clk  (clk_sys),
 	.p1(joy_pins[0]), .p2(joy_pins[1]), .p3(joy_pins[2]), .p4(joy_pins[3]), .p6(joy_pins[4]), .p9(joy_pins[5]),
+	.md_en(cd32_en),
 	.sel  (joy_sel),
+	.p7   (joy_p7),
 	.joy_l(joy_l),
-	.joy_r(joy_r)
+	.joy_r(joy_r),
+	.ext_l(ext_l),
+	.ext_r(ext_r)
 );
 
+
+// joystick pin 7 carries the debug UART, except in CD32 mode where it is
+// the Mega Drive pad select
+wire soc_uart_tx;
+assign uart_tx = cd32_en ? joy_p7 : soc_uart_tx;
 
 reg [2:0] btn_s1, btn_s2;
 always @(posedge clk_sys) begin
@@ -421,7 +508,7 @@ host_soc #(.FW_HEX("fw.hex")) soc
 	.joy_l          (joy_l),
 	.joy_r          (joy_r),
 	.buttons        (btn_s2),
-	.uart_tx        (uart_tx),
+	.uart_tx        (soc_uart_tx),
 	.fdd_led        (fdd_led),
 	.aga_build      (AGA_BUILD),
 	.post_code      (post_code),
@@ -433,6 +520,15 @@ host_soc #(.FW_HEX("fw.hex")) soc
 	.tst_we         (tst_we),
 	.tst_wdata      (tst_wdata),
 	.tst_rdata      (ram_rdata),
+	.ak_cs          (hak_cs),
+	.ak_wr          (hak_wr),
+	.ak_rd          (hak_rd),
+	.ak_din         (hak_din),
+	.ak_dout        (hak_dout),
+	.ak_status      (hak_status),
+	.cdda_wr        (cdda_wr),
+	.cdda_din       (cdda_din),
+	.cdda_flush     (cdda_flush),
 	.misc           (misc)
 );
 
@@ -528,7 +624,11 @@ always @(posedge clk_sys) begin
 end
 
 // ------------------------------------------------------------------ audio
-sigma_delta dac_l (.clk(clk_sys), .din({ldata, 1'b0}), .dout(audio_l));
+// CD32: Paula and CD audio at half level each, so the sum cannot clip
+wire signed [15:0] paula_l = {ldata, 1'b0}, paula_r = {rdata, 1'b0};
+wire        [15:0] mix_l = cd32_en ? (paula_l >>> 1) + ($signed(cdda_l) >>> 1) : paula_l;
+wire        [15:0] mix_r = cd32_en ? (paula_r >>> 1) + ($signed(cdda_r) >>> 1) : paula_r;
+sigma_delta dac_l (.clk(clk_sys), .din(mix_l), .dout(audio_l));
 
 // 48 kHz sample strobe for HDMI audio (exact on average: 48000 / 28375000)
 reg [24:0] pcm_acc = 0;
@@ -540,8 +640,8 @@ always @(posedge clk_sys) begin
 	end
 	else pcm_acc <= pcm_acc + 25'd48000;
 end
-assign pcm_l = {ldata, 1'b0};
-assign pcm_r = {rdata, 1'b0};
-sigma_delta dac_r (.clk(clk_sys), .din({rdata, 1'b0}), .dout(audio_r));
+assign pcm_l = mix_l;
+assign pcm_r = mix_r;
+sigma_delta dac_r (.clk(clk_sys), .din(mix_r), .dout(audio_r));
 
 endmodule

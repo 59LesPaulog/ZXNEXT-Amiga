@@ -180,6 +180,9 @@ final begin
 		core.minimig.USERIO1.ycount == 8'(ms_y) && core.minimig.USERIO1.mouse0scr == 0 && ms_btn == 3) ? "PASS" : "FAIL");
 end
 
+// firmware log (the pin also carries the CD32 pad select in CD32 mode)
+assign uart_tx = core.soc_uart_tx;
+
 amiganext_core core
 (
 	.clk_sys     (clk_sys),
@@ -207,7 +210,7 @@ amiganext_core core
 	.joy_pins    (6'h3F),
 	.joy_sel     (),
 	.buttons_n   (3'b111),
-	.uart_tx     (uart_tx),
+	.uart_tx     (),
 	.osd_rgb     (osd_rgb),
 	.osd_de      (osd_de),
 	.osd_hs      (osd_hs),

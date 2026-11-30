@@ -46,7 +46,18 @@ module cpu_tg68k
 	output reg [15:0] ram_wdata,
 	input      [15:0] ram_rdata,
 
-	output reg [31:0] nmi_addr
+	output reg [31:0] nmi_addr,
+
+	// CD32 Akiko at $B80000 (registers answered in one cycle, as MiSTer's fastchip)
+	input             cd32_en,
+	output reg        ak_cs = 0,      // one clk per CPU access
+	output            ak_rd,
+	output            ak_wr,
+	output            ak_uds,
+	output            ak_lds,
+	output      [7:1] ak_addr,
+	output     [15:0] ak_din,
+	input      [15:0] ak_dout
 );
 
 // ------------------------------------------------------------------ TG68K
@@ -59,6 +70,7 @@ wire [15:0] cpu_din;
 reg   [2:0] cpu_ipl;
 reg         chipready;
 reg         ramready;
+reg         akready;
 
 wire cpu_req = (cpustate != 2'b01);
 
@@ -79,7 +91,7 @@ cpu
 (
 	.clk           (clk),
 	.nReset        (reset_n),
-	.clkena_in     (~cpu_req | chipready | ramready),
+	.clkena_in     (~cpu_req | chipready | ramready | akready),
 	.data_in       (cpu_din),
 	.IPL           (cpu_ipl),
 	.IPL_autovector(1'b1),
@@ -128,6 +140,22 @@ wire sel_kicklower  = !cpu_addr[31:24] && (cpu_addr[23:18] == 6'b111110);
 wire sel_chipram    = !cpu_addr[31:21] && cchip;                               // $000000-$1FFFFF
 wire sel_nmi_vector = (cpu_addr[31:2] == nmi_addr[31:2]) && (cpustate == 2'b10);
 wire ramsel         = cpu_req & ~sel_nmi_vector & (sel_z2ram | sel_chipram | sel_kickram);
+wire aksel          = cpu_req & cd32_en & (cpu_addr[31:8] == 24'h00B800);
+
+// ------------------------------------------------------------------ Akiko
+reg [15:0] akdat;
+assign ak_rd   = wr;
+assign ak_wr   = ~wr & (~uds_in | ~lds_in);
+assign ak_uds  = ~uds_in;
+assign ak_lds  = ~lds_in;
+assign ak_addr = cpu_addr[7:1];
+assign ak_din  = cpu_dout;
+always @(posedge clk) begin
+	akready <= 0;
+	ak_cs   <= 0;
+	if (aksel & ~akready & ~ak_cs) ak_cs <= 1;
+	if (ak_cs) begin akdat <= ak_dout; akready <= 1; end
+end
 
 // ------------------------------------------------------------------ SRAM path
 // Toggle handshake to the 114 MHz controller; ramready is a single-cycle
@@ -178,7 +206,7 @@ end
 
 wire sel_autoconfig = fastram_en && chip_addr[23:16] == 8'hE8 && autocfg_card;   // $E80000
 
-assign cpu_din = ramsel ? ramdat : {sel_autoconfig ? autocfg_data : chipdout_i[15:12], chipdout_i[11:0]};
+assign cpu_din = ramsel ? ramdat : aksel ? akdat : {sel_autoconfig ? autocfg_data : chipdout_i[15:12], chipdout_i[11:0]};
 
 reg old_uds;
 always @(posedge clk) begin
@@ -218,7 +246,7 @@ reg chipreq;
 reg ph1n, ph2n;
 reg [2:0] ipl_i;
 always @(posedge clk) begin
-	chipreq <= cpu_req & ~ramsel;
+	chipreq <= cpu_req & ~ramsel & ~aksel;
 	cpu_ipl <= ipl_i;
 	ph1n    <= ph1;
 	ph2n    <= ph2;

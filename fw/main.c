@@ -10,8 +10,10 @@
 #include "input.h"
 #include "ide.h"
 #include "fatfs/ff.h"
+#include "cdimg.h"
+#include "cd32.h"
 
-#define VERSION "AmigaNext 0.5"
+#define VERSION "AmigaNext 0.6"
 
 static FATFS fs;
 static int sd_mounted;
@@ -37,6 +39,9 @@ static uint8_t extram = 1;          // see extram_names
 static uint8_t cputype = 2;         // AGA build: see cpu_names
 static int aga_build;
 static int kick1mb;
+static uint8_t cd32;                // AGA build: CD32 (AGA + Akiko + CD drive)
+static char cd32_kick[PATH_LEN] = "";
+static char cd_path[PATH_LEN] = "";
 static void set_misc(void);
 
 // extra RAM in the last 1 MB of the SRAM: slow RAM at $C00000 or
@@ -46,7 +51,7 @@ static const uint8_t extram_bits[] = { 0x00, 0x04, 0x08, 0x10 };
 static const char *chipram_names[] = { "512K", "1M", "1.5M", "2M" };
 static const char *cpu_names[] = { "68000", "68010", "68020", "68020 turbo" };
 static const uint8_t cpu_bits[] = { 0x00, 0x01, 0x03 | 0x08, 0x03 | 0x0C };   // [3] turbo kick, [2] turbo chip
-static const char *chipset_name(void) { return chipset == 0x10 ? "AGA" : chipset ? "ECS" : "OCS"; }
+static const char *chipset_name(void) { return cd32 ? "CD32" : chipset == 0x10 ? "AGA" : chipset ? "ECS" : "OCS"; }
 static uint8_t video15k = 0;
 static uint8_t hdmi_audio = 1;
 static char hd_path[2][PATH_LEN];
@@ -72,6 +77,11 @@ static void cfg_save(void)
 	snprintf_(line, sizeof(line), "hdmi_audio=%u\n", hdmi_audio);        f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "hd0=%s\n", hd_path[0]);                f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "hd1=%s\n", hd_path[1]);                f_write(&f, line, strlen(line), &n);
+	if (aga_build) {
+		snprintf_(line, sizeof(line), "cd32=%u\n", cd32);                f_write(&f, line, strlen(line), &n);
+		snprintf_(line, sizeof(line), "cd32kick=%s\n", cd32_kick);       f_write(&f, line, strlen(line), &n);
+		snprintf_(line, sizeof(line), "cd=%s\n", cd_path);               f_write(&f, line, strlen(line), &n);
+	}
 	f_close(&f);
 }
 
@@ -80,7 +90,7 @@ static void cfg_load(char *df0, char *df1)
 	FIL f; UINT n;
 	df0[0] = df1[0] = 0;
 	if (f_open(&f, cfg_name(), FA_READ) != FR_OK) return;
-	char data[5 * PATH_LEN + 300];
+	char data[8 * PATH_LEN + 300];
 	f_read(&f, data, sizeof(data) - 1, &n);
 	data[n] = 0;
 	f_close(&f);
@@ -101,6 +111,9 @@ static void cfg_load(char *df0, char *df1)
 			else if (!strcmp(l, "hdmi_audio")) hdmi_audio = v[0] != '0';
 			else if (!strcmp(l, "hd0")) strlcpy_(hd_path[0], v, sizeof(hd_path[0]));
 			else if (!strcmp(l, "hd1")) strlcpy_(hd_path[1], v, sizeof(hd_path[1]));
+			else if (!strcmp(l, "cd32")) cd32 = v[0] == '1';
+			else if (!strcmp(l, "cd32kick")) strlcpy_(cd32_kick, v, sizeof(cd32_kick));
+			else if (!strcmp(l, "cd")) strlcpy_(cd_path, v, sizeof(cd_path));
 		}
 		if (!e) break;
 		l = e + 1;
@@ -114,11 +127,13 @@ static void cfg_sanitise(void)
 	if (!aga_build) {
 		if (chipset == 0x10) chipset = 0x08;
 		if (extram == 3) extram = 2;
+		cd32 = 0;
 	}
+	if (cd32) chipset = 0x10;
 }
 
 // ------------------------------------------------------------ Kickstart
-static uint8_t romkey[3072];
+#define romkey scratch            // up to 3 KB
 static int keysize;
 
 static void send_file(FIL *f, const uint8_t *key, int ksize, uint32_t address, int blocks)
@@ -185,8 +200,45 @@ static int upload_kickstart(const char *name)
 	return ok;
 }
 
+// CD32: a 512 KB CD32 Kickstart needs its extended ROM at $E00000
+// (a 1 MB file already holds both: extended ROM first, as on MiSTer)
+static int upload_ext_rom(const char *kick)
+{
+	static const char *ext_names[] = { "cd32_ext.rom", "CD32_ext.rom", "kick40060.CD32.ext", "cd32ext.rom" };
+	char dir[PATH_LEN], p[PATH_LEN];
+	strlcpy_(dir, kick, sizeof(dir));
+	char *sl = strrchr(dir, '/'); if (sl) *sl = 0; else dir[0] = 0;
+	for (int d = -1; d < 3; d++) for (int i = 0; i < 4; i++) {
+		snprintf_(p, sizeof(p), "%s/%s", d < 0 ? dir : search_dirs[d], ext_names[i]);
+		FIL f;
+		if (f_open(&f, p, FA_READ) != FR_OK) continue;
+		uint32_t size = f_size(&f);
+		if (size == 0x80000) {
+			printf_("kick: extended ROM %s\n", p);
+			kick1mb = 1;
+			set_misc();
+			send_file(&f, 0, 0, 0xE00000, 0x80000 >> 9);
+			f_close(&f);
+			return 1;
+		}
+		f_close(&f);
+	}
+	printf_("kick: no CD32 extended ROM found\n");
+	return 0;
+}
+
 static int find_kickstart(void)
 {
+	if (cd32) {
+		static const char *cd32_names[] = { "cd32.rom", "CD32.rom", "kick40060.CD32", "kick_cd32.rom" };
+		int ok = cd32_kick[0] && upload_kickstart(cd32_kick);
+		for (int d = 0; d < 3 && !ok; d++) for (int i = 0; i < 4 && !ok; i++) {
+			char p[64]; snprintf_(p, sizeof(p), "%s/%s", search_dirs[d], cd32_names[i]);
+			if (upload_kickstart(p)) { strlcpy_(cd32_kick, p, sizeof(cd32_kick)); ok = 1; }
+		}
+		if (ok && !kick1mb) upload_ext_rom(cd32_kick);
+		return ok;
+	}
 	if (kick_path[0] && upload_kickstart(kick_path)) return 1;
 	static const char *names[] = { "kick.rom", "KICK.ROM", "kick13.rom", "kick31.rom" };
 	static const char *names_aga[] = { "kick_a1200.rom", "kick31.rom", "kick.rom", "KICK.ROM" };
@@ -199,7 +251,7 @@ static int find_kickstart(void)
 
 static void set_misc(void)
 {
-	misc_shadow = (video15k ? MISC_RGB15K : 0) | (hdmi_audio ? 0 : MISC_DVI) | (kick1mb ? MISC_KICK1MB : 0);
+	misc_shadow = (video15k ? MISC_RGB15K : 0) | (hdmi_audio ? 0 : MISC_DVI) | (kick1mb ? MISC_KICK1MB : 0) | (cd32 ? MISC_CD32 : 0);
 	MISC = misc_shadow;
 }
 
@@ -235,7 +287,8 @@ static void apply_config(int reload_kick)
 
 	spi_uio_cmd16(UIO_MM2_VID, 0);
 	spi_uio_cmd8(UIO_MM2_AUD, 0);
-	spi_uio_cmd16(UIO_MM2_JOY, 0);
+	spi_uio_cmd16(UIO_MM2_JOY, cd32 ? 0x04 : 0);   // CD32 pads on both ports
+	if (cd32) cd32_init();
 }
 
 static void amiga_reset(void)
@@ -244,34 +297,56 @@ static void amiga_reset(void)
 	spi_uio_cmd8(UIO_MM2_RST, 0);
 }
 
+static void set_cd(const char *path)
+{
+	strlcpy_(cd_path, path ? path : "", sizeof(cd_path));
+	if (!cd_path[0] || !cd_open(cd_path)) { cd_close(); cd_path[0] = 0; }
+	cd32_set_cd(cd_path);
+}
+
 // ------------------------------------------------------------ menu
 enum { M_MAIN, M_FILES };
 // file targets: 0/1 = DF0/DF1, 2 = Kickstart, 3/4 = HD0/HD1
-enum { T_DF0, T_DF1, T_KICK, T_HD0, T_HD1 };
+enum { T_DF0, T_DF1, T_KICK, T_HD0, T_HD1, T_CD };
 static int menu_mode, menu_sel, menu_top, file_target;
 static char cur_dir[128] = "/amiga";
 
-#define MAX_FILES 200
-static char file_names[MAX_FILES][FF_MAX_LFN + 1];   // full long names: a cut name can't be opened
+#define MAX_FILES 256
+static char  name_pool[8192];       // full long names, packed: a cut name can't be opened
+static int   pool_used;
+static char *file_names[MAX_FILES];
 static uint8_t file_isdir[MAX_FILES];
 static int file_count;
+
+static int add_file(const char *name, int dir)
+{
+	int n = strlen(name) + 1;
+	if (file_count >= MAX_FILES || pool_used + n > (int)sizeof(name_pool)) return 0;
+	file_names[file_count] = name_pool + pool_used;
+	memcpy(name_pool + pool_used, name, n);
+	pool_used += n;
+	file_isdir[file_count++] = dir;
+	return 1;
+}
 
 static const char *basename_(const char *p) { const char *s = strrchr(p, '/'); return s ? s + 1 : p; }
 
 static void scan_dir(void)
 {
 	DIR d; FILINFO fi;
-	file_count = 0;
-	if (strcmp(cur_dir, "/") && cur_dir[0]) { strcpy(file_names[0], ".."); file_isdir[0] = 1; file_count = 1; }
+	file_count = 0; pool_used = 0;
+	if (strcmp(cur_dir, "/") && cur_dir[0]) add_file("..", 1);
 	if (f_opendir(&d, cur_dir[0] ? cur_dir : "/") != FR_OK) return;
-	const char *want = file_target == T_KICK ? ".rom" : file_target >= T_HD0 ? ".hdf" : ".adf";
-	while (file_count < MAX_FILES && f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
+	const char *want = file_target == T_KICK ? ".rom" : file_target == T_CD ? ".cue" : file_target >= T_HD0 ? ".hdf" : ".adf";
+	while (f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
 		if (fi.fattrib & (AM_HID | AM_SYS)) continue;
 		int dir = (fi.fattrib & AM_DIR) != 0;
 		const char *ext = strrchr(fi.fname, '.');
-		if (!dir && !(ext && !strcasecmp(ext, want))) continue;
-		strlcpy_(file_names[file_count], fi.fname, sizeof(file_names[0]));
-		file_isdir[file_count++] = dir;
+		int match = ext && !strcasecmp(ext, want);
+		if (file_target == T_CD && ext && !strcasecmp(ext, ".iso")) match = 1;
+		if (file_target == T_KICK && cd32 && ext && !strcasecmp(ext, ".cd32")) match = 1;   // kick40060.CD32
+		if (!dir && !match) continue;
+		if (!add_file(fi.fname, dir)) break;
 	}
 	f_closedir(&d);
 	// directories first, then by name
@@ -281,7 +356,7 @@ static void scan_dir(void)
 		int swap = (file_isdir[b] > file_isdir[a]) ||
 		           (file_isdir[b] == file_isdir[a] && strcasecmp(file_names[b], file_names[a]) < 0);
 		if (!swap) break;
-		char t[FF_MAX_LFN + 1]; strcpy(t, file_names[a]); strcpy(file_names[a], file_names[b]); strcpy(file_names[b], t);
+		char *t = file_names[a]; file_names[a] = file_names[b]; file_names[b] = t;
 		uint8_t td = file_isdir[a]; file_isdir[a] = file_isdir[b]; file_isdir[b] = td;
 	}
 }
@@ -296,11 +371,13 @@ static void draw_menu(void)
 		osd_print(0, aga_build ? "    " VERSION " AGA" : "      " VERSION, 0);
 		char it[MAIN_ITEMS][34];
 		snprintf_(it[MI_DF0], 34, "DF0: %s", df[0].status ? basename_(df[0].name) : "*empty*");
-		snprintf_(it[MI_DF1], 34, "DF1: %s", df[1].status ? basename_(df[1].name) : "*empty*");
+		if (cd32) snprintf_(it[MI_DF1], 34, "CD:  %s", cd_path[0] ? basename_(cd_path) : "*empty*");
+		else      snprintf_(it[MI_DF1], 34, "DF1: %s", df[1].status ? basename_(df[1].name) : "*empty*");
 		snprintf_(it[MI_HD0], 34, "DH0: %s", ide_present(0) ? basename_(ide_name(0)) : "*none*");
 		snprintf_(it[MI_HD1], 34, "DH1: %s", ide_present(1) ? basename_(ide_name(1)) : "*none*");
 		snprintf_(it[MI_EJECT], 34, "Eject floppies");
-		snprintf_(it[MI_KICK], 34, "Kick: %s", kick_path[0] ? basename_(kick_path) : "*none*");
+		const char *kp = cd32 ? cd32_kick : kick_path;
+		snprintf_(it[MI_KICK], 34, "Kick: %s", kp[0] ? basename_(kp) : "*none*");
 		snprintf_(it[MI_CHIP], 34, "Chipset: %s", chipset_name());
 		snprintf_(it[MI_CHIPRAM], 34, "Chip RAM: %s", chipram_names[chipram]);
 		snprintf_(it[MI_EXTRAM], 34, "Extra RAM: %s", extram_names[extram]);
@@ -315,7 +392,8 @@ static void draw_menu(void)
 		}
 		osd_print(15, " Drive btn or Ext+Enter = menu", 0);
 		if (!sd_mounted) osd_print(15, " ** No SD card / FAT32 **", 1);
-		else if (!kick_path[0]) osd_print(15, " Put kick.rom in /amiga/", 1);
+		else if (cd32 && !cd32_kick[0]) osd_print(15, " Put cd32.rom in /amiga/", 1);
+		else if (!cd32 && !kick_path[0]) osd_print(15, " Put kick.rom in /amiga/", 1);
 	}
 	else {
 		snprintf_(line, sizeof(line), " %s", cur_dir[0] ? cur_dir : "/");
@@ -327,7 +405,7 @@ static void draw_menu(void)
 			osd_print(1 + i, line, n == menu_sel);
 		}
 		if (!file_count) osd_print(2, " (no files)", 0);
-		osd_print(15, file_target == T_KICK ? " Choose Kickstart (.rom)" :
+		osd_print(15, file_target == T_KICK ? " Choose Kickstart (.rom)" : file_target == T_CD ? " Choose CD (.cue / .iso)" :
 		              file_target >= T_HD0 ? " Choose hard disk (.hdf)" : " Choose disk (.adf)", 0);
 	}
 	osd_update();
@@ -369,18 +447,27 @@ static void menu_key(int k)
 		case MK_ESC:  menu_close(); return;
 		case MK_BACK:
 			// Backspace/Delete on a drive line removes the disk
-			if (menu_sel == MI_DF0 || menu_sel == MI_DF1) { EjectFloppy(&df[menu_sel]); cfg_save(); }
+			if (menu_sel == MI_DF1 && cd32) { set_cd(0); cfg_save(); }
+			else if (menu_sel == MI_DF0 || menu_sel == MI_DF1) { EjectFloppy(&df[menu_sel]); cfg_save(); }
 			if (menu_sel == MI_HD0 || menu_sel == MI_HD1) set_hd(menu_sel - MI_HD0, 0);
 			break;
 		case MK_LEFT: case MK_RIGHT: case MK_ENTER:
 			switch (menu_sel) {
-			case MI_DF0: case MI_DF1: if (k == MK_ENTER) open_files(menu_sel == MI_DF0 ? T_DF0 : T_DF1); break;
+			case MI_DF0: case MI_DF1: if (k == MK_ENTER) open_files(menu_sel == MI_DF0 ? T_DF0 : cd32 ? T_CD : T_DF1); break;
 			case MI_HD0: case MI_HD1: if (k == MK_ENTER) open_files(menu_sel == MI_HD0 ? T_HD0 : T_HD1); break;
 			case MI_EJECT: EjectFloppy(&df[0]); EjectFloppy(&df[1]); cfg_save(); break;
 			case MI_KICK: if (k == MK_ENTER) open_files(T_KICK); break;
-			case MI_CHIP:
-				chipset = chipset == 0x00 ? 0x08 : (chipset == 0x08 && aga_build) ? 0x10 : 0x00;
-				apply_config(0); cfg_save(); break;
+			case MI_CHIP: {
+				// OCS -> ECS -> AGA -> CD32 (AGA build) -> OCS
+				int was = cd32;
+				if (cd32) { cd32 = 0; chipset = 0x00; }
+				else if (chipset == 0x10) { cd32 = 1; extram = 0; }
+				else chipset = chipset == 0x00 ? 0x08 : aga_build ? 0x10 : 0x00;
+				cfg_sanitise();
+				set_misc();
+				if (cd32 && cd_path[0] && !cd_mounted()) set_cd(cd_path);
+				apply_config(was != cd32);   // CD32 has its own Kickstart
+				cfg_save(); break; }
 			case MI_CHIPRAM: chipram = (chipram + 1) & 3; apply_config(0); cfg_save(); break;
 			case MI_EXTRAM:  extram = (extram + 1) % (aga_build ? 4 : 3); apply_config(0); cfg_save(); break;
 			case MI_CPU:     if (aga_build) { cputype = (cputype + 1) & 3; apply_config(0); cfg_save(); } break;
@@ -400,7 +487,7 @@ static void menu_key(int k)
 		case MK_RIGHT: menu_sel = menu_sel + 13 < file_count ? menu_sel + 13 : (file_count ? file_count - 1 : 0); break;
 		case MK_ESC: case MK_BACK:
 			menu_mode = M_MAIN;
-			menu_sel = file_target == T_KICK ? MI_KICK : file_target >= T_HD0 ? MI_HD0 + file_target - T_HD0 : file_target;
+			menu_sel = file_target == T_KICK ? MI_KICK : file_target == T_CD ? MI_DF1 : file_target >= T_HD0 ? MI_HD0 + file_target - T_HD0 : file_target;
 			break;
 		case MK_ENTER:
 			if (!file_count) break;
@@ -420,10 +507,11 @@ static void menu_key(int k)
 				char path[PATH_LEN];
 				snprintf_(path, sizeof(path), "%s/%s", cur_dir, file_names[menu_sel]);
 				if (file_target == T_KICK) {
-					strlcpy_(kick_path, path, sizeof(kick_path));
+					strlcpy_(cd32 ? cd32_kick : kick_path, path, PATH_LEN);
 					apply_config(1);
 					cfg_save();
 				}
+				else if (file_target == T_CD) { set_cd(path); cfg_save(); }
 				else if (file_target >= T_HD0) set_hd(file_target - T_HD0, path);
 				else { InsertFloppy(&df[file_target], path); cfg_save(); }
 				menu_mode = M_MAIN;
@@ -579,14 +667,16 @@ int main(void)
 	ide_open(1, hd_path[1]);
 	ide_open(2, 0);                    // secondary port: no drives, but answer its resets
 	ide_open(3, 0);
+	if (cd32 && cd_path[0]) set_cd(cd_path);
 	apply_config(1);
 	if (df0[0]) InsertFloppy(&df[0], df0);
 	if (df1[0]) InsertFloppy(&df[1], df1);
 	UpdateDriveStatus();
 
-	POST = kick_path[0] ? 0x05 : 0x45;
+	int have_kick = cd32 ? cd32_kick[0] : kick_path[0];
+	POST = have_kick ? 0x05 : 0x45;
 	input_init();
-	if (!kick_path[0]) menu_open();
+	if (!have_kick) menu_open();
 	POST = 0x06;
 
 	for (;;) {
@@ -606,9 +696,12 @@ int main(void)
 		// hard disk requests from Gayle
 		ide_poll();
 
+		// CD32 drive
+		if (cd32) cd32_poll();
+
 		input_poll();
 		POST = 0x80 | ((millis() >> 9) & 0x3F);   // counts while the main loop runs
-		if (input_take_menu_toggle()) { if (osd_visible()) menu_close(); else menu_open(); }
+		if (input_take_menu_toggle()) { if (osd_visible()) menu_close(); else { menu_open(); if (cd32) cd32_menu_opened(); } }
 		if (input_take_reset()) amiga_reset();
 		if (osd_visible()) { int k; while ((k = input_menu_key())) menu_key(k); }
 	}

@@ -92,6 +92,31 @@ images with an RDB, or single-partition hardfiles (the core adds a virtual
 RDB in front, so the partition appears as DH0 / DH1). Up to 2 GB per image
 in practice (FAT32 file limit is 4 GB).
 
+## CD32 (AGA core)
+
+In the menu, step **Chipset** past AGA to **CD32**. The second drive line
+becomes **CD:**; pick a `.cue` (with its `.bin` files next to it) or an
+`.iso`. CHD images are not supported: convert them on a PC with MAME's
+`chdman extractcd -i game.chd -o game.cue`.
+
+ROMs, in `/amiga/`:
+- `cd32.rom`: 1 MB, the CD32 extended ROM followed by the CD32 Kickstart
+  (MiSTer's layout), or
+- `kick40060.CD32` (512 KB Kickstart) plus `cd32_ext.rom` or
+  `kick40060.CD32.ext` (512 KB extended ROM). Any Kickstart picked in CD32 mode
+  looks for the extended ROM next to it.
+
+The CD32's save memory (NVRAM) is kept per game in `/amiga/saves/`, written
+a few seconds after a game saves and when the menu opens.
+
+Controller: a Mega Drive 6-button pad on either Next joystick port. B = red,
+C = blue, A = green, X = yellow, Y = left shoulder, Z = right shoulder,
+Start or Mode = play. In CD32 mode the core drives joystick pin 7 as the
+pad's select line (normally it carries a debug serial log).
+
+Built from MiSTer Minimig-AGA's native CD32 (Akiko RTL and the drive model in
+Main_MiSTer's `akiko_cd32.cpp`, ported to the control CPU).
+
 ## HDMI
 
 The HDMI output is standard **720 x 576p 50 Hz** (CEA-861 mode 17, 27 MHz
