@@ -3,6 +3,7 @@
 #   cd vivado
 #   vivado -mode batch -source build.tcl                 A500 core (68000, OCS/ECS)
 #   vivado -mode batch -source build.tcl -tclargs aga    A1200 core (68020, AGA)
+#   (in the Vivado Tcl Shell instead: source build.tcl, or source build_aga.tcl)
 #
 # Output: build/amiganext.bit or build_aga/amiganext_aga.bit (see README).  Needs Vivado 2020.2 or newer (free Standard/WebPACK edition
 # covers the XC7A35T).  Build the firmware first (fw/Makefile) or use the
