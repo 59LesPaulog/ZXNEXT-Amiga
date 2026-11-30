@@ -7,7 +7,7 @@ S=4; W,H=258,108
 # colours on the Next's 9-bit grid, so nothing shifts when it is converted
 BODY=(219,219,219); BODY_HI=(219,219,219); BODY_SH=(146,146,146); LIP=(182,182,182)
 SLOT=(146,146,146); WELL=(73,73,73)
-KW=(255,255,255); KW_SH=(182,182,182); KG=(182,182,146); KG_SH=(146,146,109)
+KW=(255,255,255); KW_SH=(182,182,182); KG=(146,146,146); KG_SH=(109,109,109)
 
 def proj(X,Y):
     t=(Y-90)/840
@@ -30,7 +30,7 @@ for i in range(6):
 rect(25,270,1600,288,BODY_SH)
 rect(0,288,1600,296,BODY_HI)
 # blank badge (no logo), three LEDs
-rect(52,305,218,347,(255,255,255)); rect(52,345,218,349,BODY_SH)
+rect(52,302,222,352,BODY_SH); rect(58,307,216,347,(255,255,255))   # blank badge with its frame
 for i,c in enumerate([(60,60,60),(60,60,60),(40,200,40)]):
     y=362+i*25; rect(1378,y,1422,y+9,c)
 
