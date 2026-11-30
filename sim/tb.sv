@@ -180,6 +180,21 @@ final begin
 		core.minimig.USERIO1.ycount == 8'(ms_y) && core.minimig.USERIO1.mouse0scr == 0 && ms_btn == 3) ? "PASS" : "FAIL");
 end
 
+`ifdef AMIGA_AGA
+// CD32: Akiko register accesses by the CPU (first 600) and interrupt edges
+integer ak_n = 0; reg ak_irq_d = 0; integer cyc_ms = 0, cyc_c = 0;
+always @(posedge clk_sys) begin
+	if (cyc_c == 28374) begin cyc_c <= 0; cyc_ms <= cyc_ms + 1; end else cyc_c <= cyc_c + 1;
+	if (core.ak_cs && ak_n < 600) begin
+		ak_n <= ak_n + 1;
+		if (core.ak_rd) $display("[ak] %0d ms rd %02X -> %04X", cyc_ms, {core.ak_addr, 1'b0}, core.ak_dout);
+		else            $display("[ak] %0d ms wr %02X <- %04X %s%s", cyc_ms, {core.ak_addr, 1'b0}, core.ak_din, core.ak_uds ? "U" : "", core.ak_lds ? "L" : "");
+	end
+	ak_irq_d <= core.akiko_irq;
+	if (core.akiko_irq != ak_irq_d && ak_n < 600) $display("[ak] %0d ms irq %0d", cyc_ms, core.akiko_irq);
+end
+`endif
+
 // firmware log (the pin also carries the CD32 pad select in CD32 mode)
 assign uart_tx = core.soc_uart_tx;
 

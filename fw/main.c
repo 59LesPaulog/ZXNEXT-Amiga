@@ -129,7 +129,7 @@ static void cfg_sanitise(void)
 		if (extram == 3) extram = 2;
 		cd32 = 0;
 	}
-	if (cd32) chipset = 0x10;
+	if (cd32) { chipset = 0x10; chipram = 3; extram = 0; }   // a CD32: AGA, 2 MB chip RAM, nothing else
 }
 
 // ------------------------------------------------------------ Kickstart
@@ -469,7 +469,7 @@ static void menu_key(int k)
 				apply_config(was != cd32);   // CD32 has its own Kickstart
 				cfg_save(); break; }
 			case MI_CHIPRAM: chipram = (chipram + 1) & 3; apply_config(0); cfg_save(); break;
-			case MI_EXTRAM:  extram = (extram + 1) % (aga_build ? 4 : 3); apply_config(0); cfg_save(); break;
+			case MI_EXTRAM:  if (cd32) break; extram = (extram + 1) % (aga_build ? 4 : 3); apply_config(0); cfg_save(); break;
 			case MI_CPU:     if (aga_build) { cputype = (cputype + 1) & 3; apply_config(0); cfg_save(); } break;
 			case MI_VGA:  video15k ^= 1; set_misc(); cfg_save(); break;
 			case MI_HDMI: hdmi_audio ^= 1; set_misc(); cfg_save(); break;

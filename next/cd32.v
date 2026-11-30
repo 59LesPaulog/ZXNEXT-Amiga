@@ -218,8 +218,8 @@ always @(posedge clk) begin
 		S_IDLE:
 			if (dma_req_q & dma_req & ~dma_arm & ~(cpu_turn & (cpu_req_t != cpu_ack_t))) begin
 				dma_arm   <= 1;
-				ram_addr  <= {1'b0, dma_baddr[22:1]};
-				ram_fast  <= 0;
+				ram_addr  <= dma_baddr[23:1];
+				ram_fast  <= (dma_baddr[23:20] == 4'h2);   // the Zorro II fast RAM board, as TG68K maps it
 				ram_we    <= dma_we;
 				ram_u_n   <= dma_baddr[0];         // 68k: even byte = upper half
 				ram_l_n   <= ~dma_baddr[0];
