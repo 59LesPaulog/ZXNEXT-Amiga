@@ -9,6 +9,7 @@
 # covers the XC7A35T).  Build the firmware first (fw/Makefile) or use the
 # fw/build/fw.hex committed in the repository.
 
+set start_dir [pwd]
 set part xc7a35tcsg324-2
 set aga  [expr {[llength $argv] > 0 && [lindex $argv 0] eq "aga"}]
 set name [expr {$aga ? "amiganext_aga" : "amiganext"}]
@@ -93,3 +94,6 @@ if {$wns < 0} { puts "WARNING: timing not met, see build/timing.rpt" }
 set_property BITSTREAM.GENERAL.COMPRESS TRUE [current_design]
 write_bitstream -force $out/$name.bit
 puts "AmigaNext: wrote $out/$name.bit"
+
+# back to where we started, so the Tcl Shell can run the next build
+cd $start_dir
