@@ -329,8 +329,10 @@ static void ide_img_set(uint32_t drvnum, int present, int sectors, int heads, in
 	        drive->cylinders, drive->heads, drive->spt);
 }
 
-static uint32_t stat_cmds, stat_errs;
-void ide_stats(uint32_t *cmds, uint32_t *errs) { *cmds = stat_cmds; *errs = stat_errs; }
+static uint32_t stat_cmds, stat_errs, stat_lba;
+static uint8_t stat_cmd;
+void ide_stats(uint32_t *cmds, uint32_t *errs, uint8_t *cmd, uint32_t *lba)
+{ *cmds = stat_cmds; *errs = stat_errs; *cmd = stat_cmd; *lba = stat_lba; }
 
 // ------------------------------------------------------------ LBA helpers
 static uint32_t get_lba(ide_config *ide)
@@ -519,8 +521,9 @@ static void ide_io(int num, int req)
 		printf_("ide%d: cmd %x drv %d c/h/s %u/%u/%u cnt %d -> %u\n", num, ide->regs.cmd, ide->regs.drv, ide->regs.cylinder, ide->regs.head, ide->regs.sector, ide->regs.sector_count, get_lba(ide));
 #endif
 		ide->null = 0;
+		uint8_t cmd0 = ide->regs.cmd; uint32_t lba0 = get_lba(ide);
 		int err = ide->drive[ide->regs.drv].present ? handle_hdd(ide) : 1;
-		if (ide->drive[ide->regs.drv].present) { stat_cmds++; if (err || ide->null) stat_errs++; }
+		if (ide->drive[ide->regs.drv].present) { stat_cmds++; if (err || ide->null) { stat_errs++; stat_cmd = cmd0; stat_lba = lba0; } }
 		if (err) {
 			ide->regs.status = ATA_STATUS_RDY | ATA_STATUS_ERR | ATA_STATUS_IRQ;
 			ide->regs.error = ATA_ERR_ABRT;
