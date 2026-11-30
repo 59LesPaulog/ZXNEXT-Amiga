@@ -13,7 +13,7 @@
 #include "cdimg.h"
 #include "cd32.h"
 
-#define VERSION "AmigaNext 0.7"
+#define VERSION "AmigaNext 0.8"
 
 static FATFS fs;
 static int sd_mounted;
@@ -58,6 +58,34 @@ static char hd_path[2][PATH_LEN];
 
 static const char *search_dirs[] = { "/amiga", "/machines/amiga", "" };
 
+// ------------------------------------------------------------ machine presets
+// One menu line sets chipset, memory, CPU and Kickstart for a stock machine;
+// changing any of those by hand makes it "Custom".
+typedef struct {
+	const char *key, *name;
+	uint8_t chipset, chipram, extram, cpu, cd32;
+	const char *kicks[4];     // first one found in /amiga (or /machines/amiga, /) is used
+} preset_t;
+
+static const preset_t presets_ocs[] = {
+	{ "a500",  "A500 (KS 1.3, 1 MB)",  0x00, 0, 1, 0, 0, { "kick13.rom", "kick34005.rom", "kick.rom", 0 } },
+	{ "a500p", "A500+ (KS 2.04, 1 MB)", 0x08, 1, 0, 0, 0, { "kick204.rom", "kick37175.rom", "kick20.rom", "kick.rom" } },
+	{ "a600",  "A600 (KS 2.05, 1 MB)",  0x08, 1, 0, 0, 0, { "kick205.rom", "kick37350.rom", "kick31.rom", "kick.rom" } },
+	{ "a500x", "A500 expanded (2 MB)",  0x08, 1, 2, 0, 0, { "kick13.rom", "kick204.rom", "kick.rom", 0 } },
+};
+static const preset_t presets_aga[] = {
+	{ "a500",   "A500 (68000, KS 1.3)",  0x00, 0, 1, 0, 0, { "kick13.rom", "kick34005.rom", "kick.rom", 0 } },
+	{ "a600",   "A600 (68000, KS 2.05)", 0x08, 1, 0, 0, 0, { "kick205.rom", "kick37350.rom", "kick31.rom", "kick.rom" } },
+	{ "a1200",  "A1200 (2 MB)",          0x10, 3, 0, 2, 0, { "kick_a1200.rom", "kick31.rom", "kick40068.rom", "kick.rom" } },
+	{ "a1200f", "A1200 + 1 MB fast RAM", 0x10, 3, 3, 2, 0, { "kick_a1200.rom", "kick31.rom", "kick40068.rom", "kick.rom" } },
+	{ "cd32",   "CD32",                  0x10, 3, 0, 2, 1, { 0, 0, 0, 0 } },
+};
+static const preset_t *presets;
+static int npresets;
+static int machine = -1;            // index into presets, -1 = Custom
+
+static const char *machine_name(void) { return machine < 0 ? "Custom" : presets[machine].name; }
+
 // each core keeps its own settings
 static const char *cfg_name(void) { return aga_build ? "/amiga/amiganext_aga.cfg" : "/amiga/amiganext.cfg"; }
 
@@ -66,6 +94,7 @@ static void cfg_save(void)
 	FIL f; UINT n; char line[PATH_LEN + 16];
 	f_mkdir("/amiga");
 	if (f_open(&f, cfg_name(), FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
+	snprintf_(line, sizeof(line), "machine=%s\n", machine < 0 ? "custom" : presets[machine].key); f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "kick=%s\n", kick_path);                f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "df0=%s\n", df[0].name);                f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "df1=%s\n", df[1].name);                f_write(&f, line, strlen(line), &n);
@@ -100,7 +129,11 @@ static void cfg_load(char *df0, char *df1)
 		char *v = strchr(l, '=');
 		if (v) {
 			*v++ = 0;
-			if (!strcmp(l, "kick")) strlcpy_(kick_path, v, sizeof(kick_path));
+			if (!strcmp(l, "machine")) {
+				machine = -1;
+				for (int i = 0; i < npresets; i++) if (!strcmp(v, presets[i].key)) machine = i;
+			}
+			else if (!strcmp(l, "kick")) strlcpy_(kick_path, v, sizeof(kick_path));
 			else if (!strcmp(l, "df0")) strlcpy_(df0, v, PATH_LEN);
 			else if (!strcmp(l, "df1")) strlcpy_(df1, v, PATH_LEN);
 			else if (!strcmp(l, "chipset")) chipset = atoi_(v);
@@ -361,7 +394,7 @@ static void scan_dir(void)
 	}
 }
 
-enum { MI_DF0, MI_DF1, MI_HD0, MI_HD1, MI_EJECT, MI_KICK, MI_CHIP, MI_CHIPRAM, MI_EXTRAM, MI_CPU, MI_VGA, MI_HDMI, MI_RESET, MI_EXIT, MAIN_ITEMS };
+enum { MI_DF0, MI_DF1, MI_HD0, MI_HD1, MI_MACHINE, MI_KICK, MI_CHIP, MI_CHIPRAM, MI_EXTRAM, MI_CPU, MI_VGA, MI_HDMI, MI_RESET, MI_EXIT, MAIN_ITEMS };
 
 static void draw_menu(void)
 {
@@ -375,7 +408,7 @@ static void draw_menu(void)
 		else      snprintf_(it[MI_DF1], 34, "DF1: %s", df[1].status ? basename_(df[1].name) : "*empty*");
 		snprintf_(it[MI_HD0], 34, "DH0: %s", ide_present(0) ? basename_(ide_name(0)) : "*none*");
 		snprintf_(it[MI_HD1], 34, "DH1: %s", ide_present(1) ? basename_(ide_name(1)) : "*none*");
-		snprintf_(it[MI_EJECT], 34, "Eject floppies");
+		snprintf_(it[MI_MACHINE], 34, "Machine: %s", machine_name());
 		const char *kp = cd32 ? cd32_kick : kick_path;
 		snprintf_(it[MI_KICK], 34, "Kick: %s", kp[0] ? basename_(kp) : "*none*");
 		snprintf_(it[MI_CHIP], 34, "Chipset: %s", chipset_name());
@@ -438,6 +471,35 @@ static void set_hd(int unit, const char *path)
 	cfg_save();
 }
 
+// first Kickstart of the list that exists on the card
+static int find_named_kick(const char *const *names, char *out)
+{
+	for (int i = 0; i < 4 && names[i]; i++) for (int d = 0; d < 3; d++) {
+		char p[PATH_LEN]; FILINFO fi;
+		snprintf_(p, sizeof(p), "%s/%s", search_dirs[d], names[i]);
+		if (f_stat(p, &fi) == FR_OK) { strlcpy_(out, p, PATH_LEN); return 1; }
+	}
+	return 0;
+}
+
+static void apply_preset(int m)
+{
+	const preset_t *pr = &presets[m];
+	machine  = m;
+	cd32     = pr->cd32;
+	chipset  = pr->chipset;
+	chipram  = pr->chipram;
+	extram   = pr->extram;
+	cputype  = pr->cpu;
+	if (!cd32 && !find_named_kick(pr->kicks, kick_path))
+		printf_("machine: no %s Kickstart found, keeping %s\n", pr->name, kick_path);
+	cfg_sanitise();
+	set_misc();
+	if (cd32 && cd_path[0] && !cd_mounted()) set_cd(cd_path);
+	apply_config(1);
+	cfg_save();
+}
+
 static void menu_key(int k)
 {
 	if (menu_mode == M_MAIN) {
@@ -455,11 +517,19 @@ static void menu_key(int k)
 			switch (menu_sel) {
 			case MI_DF0: case MI_DF1: if (k == MK_ENTER) open_files(menu_sel == MI_DF0 ? T_DF0 : cd32 ? T_CD : T_DF1); break;
 			case MI_HD0: case MI_HD1: if (k == MK_ENTER) open_files(menu_sel == MI_HD0 ? T_HD0 : T_HD1); break;
-			case MI_EJECT: EjectFloppy(&df[0]); EjectFloppy(&df[1]); cfg_save(); break;
+			case MI_MACHINE: {
+				// Enter / right: next machine, left: previous; Custom sits between the last and the first
+				int m = machine + (k == MK_LEFT ? -1 : 1);
+				if (m < -1) m = npresets - 1;
+				if (m >= npresets) m = -1;
+				if (m >= 0) apply_preset(m);
+				else { machine = -1; cfg_save(); }
+				break; }
 			case MI_KICK: if (k == MK_ENTER) open_files(T_KICK); break;
 			case MI_CHIP: {
 				// OCS -> ECS -> AGA -> CD32 (AGA build) -> OCS
 				int was = cd32;
+				machine = -1;
 				if (cd32) { cd32 = 0; chipset = 0x00; }
 				else if (chipset == 0x10) { cd32 = 1; extram = 0; }
 				else chipset = chipset == 0x00 ? 0x08 : aga_build ? 0x10 : 0x00;
@@ -468,9 +538,9 @@ static void menu_key(int k)
 				if (cd32 && cd_path[0] && !cd_mounted()) set_cd(cd_path);
 				apply_config(was != cd32);   // CD32 has its own Kickstart
 				cfg_save(); break; }
-			case MI_CHIPRAM: chipram = (chipram + 1) & 3; apply_config(0); cfg_save(); break;
-			case MI_EXTRAM:  if (cd32) break; extram = (extram + 1) % (aga_build ? 4 : 3); apply_config(0); cfg_save(); break;
-			case MI_CPU:     if (aga_build) { cputype = (cputype + 1) & 3; apply_config(0); cfg_save(); } break;
+			case MI_CHIPRAM: if (cd32) break; machine = -1; chipram = (chipram + 1) & 3; apply_config(0); cfg_save(); break;
+			case MI_EXTRAM:  if (cd32) break; machine = -1; extram = (extram + 1) % (aga_build ? 4 : 3); apply_config(0); cfg_save(); break;
+			case MI_CPU:     if (aga_build) { machine = -1; cputype = (cputype + 1) & 3; apply_config(0); cfg_save(); } break;
 			case MI_VGA:  video15k ^= 1; set_misc(); cfg_save(); break;
 			case MI_HDMI: hdmi_audio ^= 1; set_misc(); cfg_save(); break;
 			case MI_RESET: amiga_reset(); menu_close(); return;
@@ -507,6 +577,7 @@ static void menu_key(int k)
 				char path[PATH_LEN];
 				snprintf_(path, sizeof(path), "%s/%s", cur_dir, file_names[menu_sel]);
 				if (file_target == T_KICK) {
+					if (!cd32) machine = -1;
 					strlcpy_(cd32 ? cd32_kick : kick_path, path, PATH_LEN);
 					apply_config(1);
 					cfg_save();
@@ -638,6 +709,8 @@ int main(void)
 	POST = 0x01;
 	aga_build = (INPUTS >> 20) & 1;
 	if (aga_build) { chipset = 0x10; chipram = 3; extram = 3; cputype = 2; }
+	presets  = aga_build ? presets_aga : presets_ocs;
+	npresets = aga_build ? (int)(sizeof(presets_aga) / sizeof(presets_aga[0])) : (int)(sizeof(presets_ocs) / sizeof(presets_ocs[0]));
 	printf_("\n" VERSION "%s\n", aga_build ? " AGA" : "");
 
 	// hold the Amiga while we set up
@@ -653,7 +726,16 @@ int main(void)
 	}
 	printf_("sd: %s\n", sd_mounted ? "mounted" : "not found");
 	POST = sd_mounted ? 0x02 : 0x42;
-	if (sd_mounted) cfg_load(df0, df1);
+	if (sd_mounted) {
+		FILINFO fi;
+		if (f_stat(cfg_name(), &fi) == FR_OK) cfg_load(df0, df1);
+		else {                       // first start: a stock A500 / A1200
+			int m = aga_build ? 2 : 0;
+			const preset_t *pr = &presets[m];
+			machine = m; chipset = pr->chipset; chipram = pr->chipram; extram = pr->extram; cputype = pr->cpu;
+			find_named_kick(pr->kicks, kick_path);
+		}
+	}
 	cfg_sanitise();
 	set_misc();
 

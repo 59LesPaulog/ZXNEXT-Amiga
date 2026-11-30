@@ -52,11 +52,23 @@ you last picked in the menu.
 
 - **Menu:** F12 on a PS/2 keyboard, the Next's **Drive** button, or
   **Extend + Enter** on the membrane. Arrow keys and Enter to navigate, Esc to close.
-- Menu items: insert DF0/DF1, pick DH0/DH1 hard disks, eject floppies, pick
-  Kickstart, chipset (OCS/ECS, plus AGA on the AGA core), chip RAM size,
-  extra RAM (slow RAM, or 1 MB fast RAM on the AGA core), CPU (AGA core:
-  68000 / 68010 / 68020 / 68020 turbo), VGA 31 kHz or 15 kHz, HDMI audio, reset.
-  Memory, CPU and chipset changes reset the Amiga.
+- **Machine** (top of the settings): pick a stock Amiga in one go; it sets
+  chipset, memory, CPU and Kickstart and restarts the Amiga.
+  - A500 core: A500 (KS 1.3, 512K + 512K), A500+ (KS 2.04, 1 MB), A600
+    (KS 2.05, 1 MB), A500 expanded (1 MB chip + 1 MB slow).
+  - AGA core: A500 (68000, KS 1.3), A600 (68000, KS 2.05), A1200 (2 MB),
+    A1200 + 1 MB fast RAM, CD32.
+  - Kickstarts are looked up by name in `/amiga/`: `kick13.rom`,
+    `kick204.rom`, `kick205.rom`, `kick31.rom` / `kick_a1200.rom` (also the
+    `kickNNNNN.rom` names, and `kick.rom` as a last resort). If none is there
+    the current Kickstart is kept.
+  - Changing Kickstart, chipset, chip RAM, extra RAM or CPU by hand makes the
+    machine **Custom**, which keeps exactly what you set. A new SD card starts
+    as A500 (A500 core) or A1200 (AGA core).
+- Other menu items: insert DF0/DF1, pick DH0/DH1 hard disks, Kickstart,
+  chipset (OCS/ECS, plus AGA and CD32 on the AGA core), chip RAM size, extra
+  RAM, CPU (AGA core: 68000 / 68010 / 68020 / 68020 turbo), VGA 31 kHz or
+  15 kHz, HDMI audio, reset. Memory, CPU and chipset changes reset the Amiga.
   Backspace on a drive line removes that disk. Changing a hard disk resets the Amiga.
 - **NMI button** (or a short press of **Reset**): reset the Amiga.
 - **Hold Reset for 2 seconds:** reboot the FPGA back to NextZXOS.
