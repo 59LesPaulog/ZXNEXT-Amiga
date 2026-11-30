@@ -112,6 +112,7 @@ wire  [1:0] ps2_clk_low, ps2_dat_low;
 wire [23:0] osd_rgb;
 wire        osd_de, osd_hs, osd_vs;
 wire  [7:0] misc;
+wire [15:0] video_cfg;
 wire [15:0] pcm_l, pcm_r;
 wire        pcm_ce;
 wire  [7:0] vga_r, vga_g, vga_b;
@@ -171,7 +172,8 @@ amiganext_core core
 	.pcm_l       (pcm_l),
 	.pcm_r       (pcm_r),
 	.pcm_ce      (pcm_ce),
-	.misc        (misc)
+	.misc        (misc),
+	.video_cfg   (video_cfg)
 );
 
 // ------------------------------------------------------------------ VGA (Issue 5)
@@ -225,6 +227,8 @@ hdmi_576p hdmi
 	.pcm_r   (pcm_r),
 	.pcm_ce  (pcm_ce),
 	.dvi_mode(misc[2]),
+	.fit     (video_cfg[2]),
+	.crop    (video_cfg[8:3]),
 	.clk_pix (clk_pix),
 	.clk_x5  (clk_pix5),
 	.rst     (~locked_hdmi),        // picture stays up through core resets

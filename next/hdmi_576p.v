@@ -28,6 +28,8 @@ module hdmi_576p
 	input  [15:0] pcm_r,
 	input         pcm_ce,
 	input         dvi_mode,
+	input         fit,          // squeeze all 754 Amiga pixels into 720 (nearest)
+	input   [5:0] crop,         // otherwise: first Amiga pixel shown (17 = centred)
 
 	// HDMI clocks
 	input         clk_pix,      // 27 MHz
@@ -38,7 +40,6 @@ module hdmi_576p
 	output  [3:0] tmds_n
 );
 
-localparam CROP = 11'd17;          // (754 - 720) / 2
 
 // ------------------------------------------------------------------ input side
 reg  [10:0] xin = 0;
@@ -46,7 +47,15 @@ reg   [1:0] lin = 0;
 reg   [9:0] lines = 0, lines_frame = 10'd574;
 reg         de_d = 0, vs_d = 0, new_frame = 0, sync_t = 0;
 reg  [23:0] buf_mem [0:4095];
-wire [10:0] xw = xin - CROP;
+// write address: the whole line when fitting, else from the crop point
+reg         fit_s = 0;
+reg   [5:0] crop_s = 6'd17;
+always @(posedge clk_sys) begin fit_s <= fit; crop_s <= (crop > 6'd34) ? 6'd34 : crop; end
+wire [10:0] xw = fit_s ? xin : xin - {5'd0, crop_s};
+reg         wr_d = 0;
+reg   [9:0] wa_d = 0;
+reg  [23:0] rgb_d = 0;
+wire        xwr = fit_s ? (xin < 11'd1024) : (xin >= {5'd0, crop_s} && xin < {5'd0, crop_s} + 11'd720);
 always @(posedge clk_sys) begin
 	de_d <= de_in;
 	vs_d <= vs_in;
@@ -65,7 +74,12 @@ always @(posedge clk_sys) begin
 			lines <= lines + 1'd1;
 		end
 	end
-	if (de_in && xin >= CROP && xin < CROP + 11'd720) buf_mem[{lin, xw[9:0]}] <= rgb_in;
+	// written a clock later, once lin has moved on to this line (its first
+	// pixel arrives on the same clock as the line change)
+	wr_d  <= de_in && xwr;
+	wa_d  <= xw[9:0];
+	rgb_d <= rgb_in;
+	if (wr_d) buf_mem[{lin, wa_d}] <= rgb_d;
 end
 
 // ------------------------------------------------------------------ 576p timing (clk_pix)
@@ -91,12 +105,17 @@ always @(posedge clk_pix) begin
 	end
 end
 
-// read the line buffer one clock ahead
+// read the line buffer one clock ahead; fitting reads pixel h * 754 / 720
+// (h * 1072 / 1024: 0..753 over the 720 output pixels)
+reg         fit_p = 0;
+always @(posedge clk_pix) fit_p <= fit;
+wire [20:0] hmul = h * 11'd1072;
+wire  [9:0] hr = fit_p ? hmul[19:10] : h;
 reg  [23:0] pix;
 reg         de_o = 0, hs_o = 0, vs_o = 0, show = 0;
 wire        act = (h < H_ACT) && (v < V_ACT);
 always @(posedge clk_pix) begin
-	pix  <= buf_mem[{v[1:0], h}];
+	pix  <= buf_mem[{v[1:0], hr}];
 	show <= act && (v < lines_out);
 	de_o <= act;
 	hs_o <= (h >= H_SS) && (h < H_SE);

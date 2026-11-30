@@ -32,6 +32,7 @@
 #define CDDA_FLUSH  REG(0x17)
 #define JOY_MASK    REG(0x19)   // [21:11] right port, [10:0] left port: hidden from the Amiga
 #define JOY_RAW     REG(0x1A)   // same layout, 1 = pressed (Minimig _joy bit order)
+#define VIDEO       REG(0x1B)   // [1:0] scanlines, [2] HDMI fit, [8:3] HDMI crop start, [9] status boxes
 #define SPI_BURST   REG(0x18)   // write: receive N bytes (0xFF out); read: next 32-bit word, first byte in [7:0]
 
 #define AKCS_CMD 0x1
@@ -45,6 +46,7 @@
 #define CDDA_FLUSH  REG(0x17)
 #define JOY_MASK    REG(0x19)   // [21:11] right port, [10:0] left port: hidden from the Amiga
 #define JOY_RAW     REG(0x1A)   // same layout, 1 = pressed (Minimig _joy bit order)
+#define VIDEO       REG(0x1B)   // [1:0] scanlines, [2] HDMI fit, [8:3] HDMI crop start, [9] status boxes
 #define SPI_BURST   REG(0x18)   // write: receive N bytes (0xFF out); read: next 32-bit word, first byte in [7:0]
 
 #define HOST_UIO  1

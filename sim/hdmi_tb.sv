@@ -55,6 +55,11 @@ wire [3:0] tp, tn;
 hdmi_576p dut (
 	.clk_sys(clk_sys), .rgb_in(rgb_in), .de_in(de_in), .vs_in(vs_in),
 	.pcm_l(saw), .pcm_r(~saw), .pcm_ce(pcm_ce), .dvi_mode(1'b0),
+`ifdef HDMI_FIT
+	.fit(1'b1), .crop(6'd0),
+`else
+	.fit(1'b0), .crop(6'd17),
+`endif
 	.clk_pix(clk_pix), .clk_x5(clk_x5), .rst(rst), .tmds_p(tp), .tmds_n(tn));
 
 // ---------------------------------------------------------------- checks
@@ -67,6 +72,12 @@ reg [9:0] hp = 0, vp = 0;
 // the registered outputs correspond to the previous clock's h/v
 always @(posedge clk_pix) if (!dut.rst_pix[3]) hdmi_tick(dut.tmds0, dut.tmds1, dut.tmds2, dut.rgb_o, dut.de_o, dut.vs_o);
 
+`ifdef HDMI_FIT
+wire [20:0] hm = hp * 11'd1072;
+wire [23:0] exp_px = {vp, 1'b0, hm[19:10], 3'b101};
+`else
+wire [23:0] exp_px = {vp, 11'(hp + 17), 3'b101};
+`endif
 always @(posedge clk_pix) begin
 	hp <= dut.h; vp <= dut.v;
 	hs_d <= dut.hs_o; vs_d <= dut.vs_o; de_d <= dut.de_o;
@@ -85,9 +96,9 @@ always @(posedge clk_pix) begin
 	if (dut.de_o && !de_d) de_lines <= de_lines + 1;
 	if (frames >= 2 && dut.de_o) begin
 		if (vp < NY) begin
-			if (dut.rgb_o !== {vp, 11'(hp + 17), 3'b101}) begin
+			if (dut.rgb_o !== exp_px) begin
 				errs = errs + 1;
-				if (errs < 10) $display("pixel (%0d,%0d) = %h want %h", hp, vp, dut.rgb_o, {vp, 11'(hp + 17), 3'b101});
+				if (errs < 10) $display("pixel (%0d,%0d) = %h want %h", hp, vp, dut.rgb_o, exp_px);
 			end
 			else pix_ok = pix_ok + 1;
 		end

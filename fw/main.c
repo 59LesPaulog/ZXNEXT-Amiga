@@ -13,7 +13,7 @@
 #include "cdimg.h"
 #include "cd32.h"
 
-#define VERSION "AmigaNext 0.9"
+#define VERSION "AmigaNext 0.10"
 
 static FATFS fs;
 static int sd_mounted;
@@ -54,6 +54,10 @@ static const uint8_t cpu_bits[] = { 0x00, 0x01, 0x03 | 0x08, 0x03 | 0x0C };   //
 static const char *chipset_name(void) { return cd32 ? "CD32" : chipset == 0x10 ? "AGA" : chipset ? "ECS" : "OCS"; }
 static uint8_t video15k = 0;
 static uint8_t hdmi_audio = 1;
+static uint8_t scanlines;            // 0 off, 1 25 %, 2 50 %, 3 75 %
+static uint8_t hdmifit;              // squeeze all 754 Amiga pixels into the 720 of HDMI
+static uint8_t hpos = 17;            // HDMI crop start, 0..34 (17 = centred)
+static uint8_t statusbar;            // the bring-up boxes at the top left
 static uint8_t joyswap;              // Next left port -> Amiga port 1 instead of 2
 static uint8_t keymap[JI_COUNT] = { 0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF };   // joystick port buttons as keys
 static char hd_path[2][PATH_LEN];
@@ -107,6 +111,10 @@ static void cfg_save(void)
 	snprintf_(line, sizeof(line), "video=%s\n", video15k ? "15k" : "31k"); f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "hdmi_audio=%u\n", hdmi_audio);        f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "joyswap=%u\n", joyswap);              f_write(&f, line, strlen(line), &n);
+	snprintf_(line, sizeof(line), "scanlines=%u\n", scanlines);          f_write(&f, line, strlen(line), &n);
+	snprintf_(line, sizeof(line), "hdmifit=%u\n", hdmifit);              f_write(&f, line, strlen(line), &n);
+	snprintf_(line, sizeof(line), "hpos=%u\n", hpos);                    f_write(&f, line, strlen(line), &n);
+	snprintf_(line, sizeof(line), "statusbar=%u\n", statusbar);          f_write(&f, line, strlen(line), &n);
 	{
 		char *q = line; strcpy(q, "keymap="); q += 7;
 		static const char hx[] = "0123456789ABCDEF";
@@ -153,6 +161,10 @@ static void cfg_load(char *df0, char *df1)
 			else if (!strcmp(l, "video")) video15k = !strcmp(v, "15k");
 			else if (!strcmp(l, "hdmi_audio")) hdmi_audio = v[0] != '0';
 			else if (!strcmp(l, "joyswap")) joyswap = v[0] == '1';
+			else if (!strcmp(l, "scanlines")) scanlines = atoi_(v) & 3;
+			else if (!strcmp(l, "hdmifit")) hdmifit = v[0] == '1';
+			else if (!strcmp(l, "hpos")) { hpos = atoi_(v); if (hpos > 34) hpos = 17; }
+			else if (!strcmp(l, "statusbar")) statusbar = v[0] == '1';
 			else if (!strcmp(l, "keymap")) {
 				for (int i = 0; i < JI_COUNT && v[2 * i] && v[2 * i + 1]; i++) {
 					int hi = v[2 * i], lo = v[2 * i + 1];
@@ -301,8 +313,14 @@ static int find_kickstart(void)
 	return 0;
 }
 
+static void set_video(void)
+{
+	VIDEO = scanlines | (hdmifit << 2) | (hpos << 3) | (statusbar << 9);
+}
+
 static void set_misc(void)
 {
+	set_video();
 	misc_shadow = (video15k ? MISC_RGB15K : 0) | (hdmi_audio ? 0 : MISC_DVI) | (kick1mb ? MISC_KICK1MB : 0) | (cd32 ? MISC_CD32 : 0);
 	for (int i = JI_X; i < JI_COUNT; i++) if (keymap[i] != JOYMAP_NONE) misc_shadow |= MISC_MDPAD;
 	MISC = misc_shadow;
@@ -359,7 +377,7 @@ static void set_cd(const char *path)
 }
 
 // ------------------------------------------------------------ menu
-enum { M_MAIN, M_FILES, M_OPTS };
+enum { M_MAIN, M_FILES, M_OPTS, M_VIDEO };
 // file targets: 0/1 = DF0/DF1, 2 = Kickstart, 3/4 = HD0/HD1
 enum { T_DF0, T_DF1, T_KICK, T_HD0, T_HD1, T_CD };
 static int menu_mode, menu_sel, menu_top, file_target;
@@ -415,9 +433,11 @@ static void scan_dir(void)
 	}
 }
 
-enum { MI_DF0, MI_DF1, MI_HD0, MI_HD1, MI_MACHINE, MI_KICK, MI_CHIP, MI_CHIPRAM, MI_EXTRAM, MI_CPU, MI_OPTS, MI_RESET, MI_EXIT, MAIN_ITEMS };
+enum { MI_DF0, MI_DF1, MI_HD0, MI_HD1, MI_MACHINE, MI_KICK, MI_CHIP, MI_CHIPRAM, MI_EXTRAM, MI_CPU, MI_VIDEO, MI_OPTS, MI_RESET, MI_EXIT, MAIN_ITEMS };
 // options page: three settings, then the joystick port's inputs as keys
-enum { OI_SWAP, OI_VGA, OI_HDMI, OI_MAP0, OPT_ITEMS = OI_MAP0 + JI_COUNT };
+enum { OI_SWAP, OI_HDMI, OI_MAP0, OPT_ITEMS = OI_MAP0 + JI_COUNT };
+enum { VI_SCAN, VI_FIT, VI_HPOS, VI_VGA, VI_BOXES, VID_ITEMS };
+static const char *const scan_names[4] = { "off", "light (25%)", "medium (50%)", "dark (75%)" };
 static const char *const ji_names[JI_COUNT] = { "Right", "Left", "Down", "Up", "Fire 1 (B)", "Fire 2 (C)", "Pad X", "Pad A", "Pad Z", "Pad Y", "Pad Start" };
 static int capture_item = -1;
 
@@ -440,6 +460,7 @@ static void draw_menu(void)
 		snprintf_(it[MI_CHIPRAM], 34, "Chip RAM: %s", chipram_names[chipram]);
 		snprintf_(it[MI_EXTRAM], 34, "Extra RAM: %s", extram_names[extram]);
 		snprintf_(it[MI_CPU], 34, "CPU: %s", aga_build ? cpu_names[cputype] : "68000 (cycle exact)");
+		snprintf_(it[MI_VIDEO], 34, "Video options...");
 		snprintf_(it[MI_OPTS], 34, "Options and controls...");
 		snprintf_(it[MI_RESET], 34, "Reset Amiga");
 		snprintf_(it[MI_EXIT], 34, "Exit menu");
@@ -452,12 +473,28 @@ static void draw_menu(void)
 		else if (cd32 && !cd32_kick[0]) osd_print(15, " Put cd32.rom in /amiga/", 1);
 		else if (!cd32 && !kick_path[0]) osd_print(15, " Put kick.rom in /amiga/", 1);
 	}
+	else if (menu_mode == M_VIDEO) {
+		osd_print(0, "      Video options", 0);
+		for (int i = 0; i < VID_ITEMS; i++) {
+			char t[34];
+			switch (i) {
+			case VI_SCAN:  snprintf_(t, 34, "Scanlines: %s", scan_names[scanlines]); break;
+			case VI_FIT:   snprintf_(t, 34, "HDMI width: %s", hdmifit ? "fit all 754 px" : "720 px, sharp"); break;
+			case VI_HPOS:  if (hdmifit) snprintf_(t, 34, "HDMI position: (fit)");
+			               else snprintf_(t, 34, "HDMI position: %s%d", hpos > 17 ? "+" : hpos < 17 ? "-" : "", hpos > 17 ? hpos - 17 : 17 - hpos); break;
+			case VI_VGA:   snprintf_(t, 34, "VGA: %s", video15k ? "15 kHz RGB" : "31 kHz"); break;
+			case VI_BOXES: snprintf_(t, 34, "Status boxes: %s", statusbar ? "on" : "off"); break;
+			}
+			snprintf_(line, sizeof(line), " %s", t);
+			osd_print(1 + i, line, i == menu_sel);
+		}
+		osd_print(15, " Left/Right: change  Esc: back", 0);
+	}
 	else if (menu_mode == M_OPTS) {
 		osd_print(0, "         Options", 0);
 		for (int i = 0; i < OPT_ITEMS; i++) {
 			char t[34];
 			if (i == OI_SWAP) snprintf_(t, 34, "Joysticks: %s", joyswap ? "Next 1 = Amiga 2" : "Next 2 = Amiga 2");
-			else if (i == OI_VGA) snprintf_(t, 34, "VGA: %s", video15k ? "15 kHz RGB" : "31 kHz");
 			else if (i == OI_HDMI) snprintf_(t, 34, "HDMI audio: %s", hdmi_audio ? "on" : "off (DVI)");
 			else {
 				int j = i - OI_MAP0;
@@ -588,9 +625,29 @@ static void menu_key(int k)
 			case MI_EXTRAM:  if (cd32) break; machine = -1; extram = (extram + 1) % (aga_build ? 4 : 3); apply_config(0); cfg_save(); break;
 			case MI_CPU:     if (aga_build) { machine = -1; cputype = (cputype + 1) & 3; apply_config(0); cfg_save(); } break;
 			case MI_OPTS: if (k == MK_ENTER || k == MK_RIGHT) { menu_mode = M_OPTS; menu_sel = 0; capture_item = -1; } break;
+			case MI_VIDEO: if (k == MK_ENTER || k == MK_RIGHT) { menu_mode = M_VIDEO; menu_sel = 0; } break;
 			case MI_RESET: amiga_reset(); menu_close(); return;
 			case MI_EXIT: menu_close(); return;
 			}
+			break;
+		}
+	}
+	else if (menu_mode == M_VIDEO) {
+		int d = k == MK_LEFT ? -1 : 1;
+		switch (k) {
+		case MK_UP:   menu_sel = (menu_sel + VID_ITEMS - 1) % VID_ITEMS; break;
+		case MK_DOWN: menu_sel = (menu_sel + 1) % VID_ITEMS; break;
+		case MK_ESC: case MK_BACK: menu_mode = M_MAIN; menu_sel = MI_VIDEO; break;
+		case MK_LEFT: case MK_RIGHT: case MK_ENTER:
+			switch (menu_sel) {
+			case VI_SCAN:  scanlines = (scanlines + d) & 3; break;
+			case VI_FIT:   hdmifit ^= 1; break;
+			case VI_HPOS:  if (!hdmifit) { int p = (k == MK_ENTER) ? 17 : hpos + d; if (p >= 0 && p <= 34) hpos = p; } break;
+			case VI_VGA:   video15k ^= 1; break;
+			case VI_BOXES: statusbar ^= 1; break;
+			}
+			set_misc();
+			cfg_save();
 			break;
 		}
 	}
@@ -619,7 +676,6 @@ static void menu_key(int k)
 			break;
 		case MK_LEFT: case MK_RIGHT: case MK_ENTER:
 			if (menu_sel == OI_SWAP) { joyswap ^= 1; apply_joystick(); cfg_save(); }
-			else if (menu_sel == OI_VGA) { video15k ^= 1; set_misc(); cfg_save(); }
 			else if (menu_sel == OI_HDMI) { hdmi_audio ^= 1; set_misc(); cfg_save(); }
 			else if (k == MK_ENTER) { capture_item = menu_sel; input_capture(1); }
 			break;

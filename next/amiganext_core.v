@@ -58,7 +58,8 @@ module amiganext_core
 	output [15:0] pcm_r,
 	output reg    pcm_ce,
 
-	output  [7:0] misc
+	output  [7:0] misc,
+	output [15:0] video_cfg
 );
 
 // ------------------------------------------------------------------ Amiga clock enables
@@ -534,6 +535,7 @@ host_soc #(.FW_HEX("fw.hex")) soc
 	.cdda_flush     (cdda_flush),
 	.joy_raw        ({joy_r11, joy_l11}),
 	.joy_mask       (joy_mask),
+	.video_cfg      (video_cfg),
 	.misc           (misc)
 );
 
@@ -560,6 +562,25 @@ linedoubler ld
 );
 
 
+// scanlines: every second output line (the repeat of each Amiga line) darker
+reg        sl_odd = 0, sl_de_d = 0, sl_vs_d = 1;
+always @(posedge clk_sys) begin
+	sl_de_d <= ld_de;
+	sl_vs_d <= ld_vs_n;
+	if (sl_vs_d & ~ld_vs_n)  sl_odd <= 0;
+	else if (sl_de_d & ~ld_de) sl_odd <= ~sl_odd;
+end
+function [7:0] sl_dim(input [7:0] c, input [1:0] m);
+	case (m)
+		2'd1:    sl_dim = c - {2'b00, c[7:2]};
+		2'd2:    sl_dim = {1'b0, c[7:1]};
+		2'd3:    sl_dim = {2'b00, c[7:2]};
+		default: sl_dim = c;
+	endcase
+endfunction
+wire [1:0] sl_mode = sl_odd ? video_cfg[1:0] : 2'd0;
+wire [7:0] sl_r = sl_dim(ld_r, sl_mode), sl_g = sl_dim(ld_g, sl_mode), sl_b = sl_dim(ld_b, sl_mode);
+
 osd osd
 (
 	.clk_sys   (clk_sys),
@@ -567,7 +588,7 @@ osd osd
 	.io_strobe (io_strobe),
 	.io_din    (io_din),
 	.clk_video (clk_sys),
-	.din       ({ld_r, ld_g, ld_b}),
+	.din       ({sl_r, sl_g, sl_b}),
 	.de_in     (ld_de),
 	.vs_in     (~ld_vs_n),
 	.hs_in     (~ld_hs_n),
@@ -601,7 +622,7 @@ always @(posedge clk_sys) begin
 end
 wire [3:0] sb_box = sb_x[8:4] - 5'd2;       // 16-pixel boxes from x = 32
 wire       sb_in  = osd_de && sb_y >= 10'd16 && sb_y < 10'd28 && sb_x >= 11'd32 && sb_x < 11'd192
-                    && sb_x[3:0] > 4'd1 && ~misc[6];
+                    && sb_x[3:0] > 4'd1 && video_cfg[9];
 reg [23:0] sb_col;
 always @(*) begin
 	case (sb_box)

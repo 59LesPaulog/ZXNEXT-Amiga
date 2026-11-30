@@ -68,11 +68,23 @@ you last picked in the menu.
 - Other menu items: insert DF0/DF1, pick DH0/DH1 hard disks, Kickstart,
   chipset (OCS/ECS, plus AGA and CD32 on the AGA core), chip RAM size, extra
   RAM, CPU (AGA core: 68000 / 68010 / 68020 / 68020 turbo), reset.
+- **Video options...** page:
+  - **Scanlines**: off, light (25 %), medium (50 %), dark (75 %); every second
+    line of the line-doubled picture is darkened, on HDMI and 31 kHz VGA.
+  - **HDMI width**: *720 px, sharp* shows 720 of the Amiga's 754 overscan
+    pixels 1:1; *fit all 754 px* squeezes the whole width in (nearest pixel,
+    so fine hires detail can lose a column here and there).
+  - **HDMI position**: in 720 px mode, move the picture left/right (Enter
+    re-centres).
+  - VGA 31 kHz / 15 kHz RGB, and the hardware **status boxes** at the top
+    left (off by default once the firmware runs).
+  - The HDMI mode stays 720 x 576p 50 Hz: the KS3 has no spare memory for a
+    frame buffer, so there is no resolution scaler (720p/1080p).
 - **Options and controls...** page:
   - **Joysticks**: which Next port is the Amiga's joystick port (port 2).
     Normally Next port 2 = Amiga port 2 and Next port 1 = the mouse port;
     swap it to use Next port 1 for the joystick.
-  - VGA 31 kHz / 15 kHz RGB, HDMI audio on/off.
+  - HDMI audio on/off.
   - **Buttons as Amiga keys**: each input of the joystick-port stick or pad
     (directions, fire 1, fire 2, and the Mega Drive pad's A, X, Y, Z, Start)
     can type an Amiga key instead. Press Enter on the line, then press the key

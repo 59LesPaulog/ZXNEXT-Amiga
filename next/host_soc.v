@@ -81,7 +81,11 @@ module host_soc #(
 
 	// joystick buttons remapped to keys by the firmware: raw state in, mask out
 	input      [21:0] joy_raw,        // [21:11] right port, [10:0] left port (Minimig _joy bit order, 1 = pressed)
-	output reg [21:0] joy_mask = 0    // 1 = hide this input from the Amiga
+	output reg [21:0] joy_mask = 0,   // 1 = hide this input from the Amiga
+
+	// video options: [1:0] scanlines (0 off, 1 25 %, 2 50 %, 3 75 %), [2] HDMI fit
+	// all 754 pixels, [8:3] HDMI crop start (17 = centred), [9] status boxes
+	output reg [15:0] video_cfg = 16'h0288
 );
 
 // ---------------------------------------------------------------- CPU
@@ -298,6 +302,7 @@ always @(posedge clk) begin
 				6'h11: begin tst_we <= 0; tst_req_t <= ~tst_req_t; end
 				6'h18: begin burst_n <= mem_wdata[9:0]; bidx <= 0; bout_v <= 0; end
 				6'h19: joy_mask <= mem_wdata[21:0];
+				6'h1B: video_cfg <= mem_wdata[15:0];
 				6'h13: ak_cs <= mem_wdata[3:0];
 				6'h14: begin ak_din <= mem_wdata[15:0]; ak_wr <= 1; end
 				6'h16: begin cdda_din <= mem_wdata[15:0]; cdda_wr <= 1; end
