@@ -29,8 +29,8 @@ Both cores have:
 
 | Path | What goes there |
 | --- | --- |
-| `/machines/amiga/core3.bit` + `core.cfg` | The A500 core |
-| `/machines/amigaaga/core3.bit` + `core.cfg` | The AGA core |
+| `/machines/amiga/core3.bit` + `core.cfg` + `core.nxi` | The A500 core |
+| `/machines/amigaaga/core3.bit` + `core.cfg` + `core.nxi` | The AGA core |
 | `/amiga/kick13.rom`, `kick204.rom`, `kick205.rom`, `kick31.rom`, `kick_a1200.rom` | Kickstarts, one per machine (`kick.rom` is the fallback) |
 | `/amiga/kick40060.CD32` + `/amiga/cd32_ext.rom` | The CD32 Kickstart and extended ROM (or a 1 MB `cd32.rom` holding both, extended ROM first) |
 | `/amiga/*.adf` | Floppy disks (subfolders are fine) |
@@ -74,6 +74,7 @@ An Issue 5 board loads extra cores from files named `core3.bit`.
 
 1. Copy `amiganext.bit` to `/machines/amiga/core3.bit`, and `amiganext_aga.bit` to `/machines/amigaaga/core3.bit`.
 2. In each folder, make a text file `core.cfg` with one line: `name=Amiga A500` or `name=Amiga AGA`.
+   For a picture on the cores screen, copy `assets/amiga_core.nxi` to `/machines/amiga/core.nxi` and `assets/amigaaga_core.nxi` to `/machines/amigaaga/core.nxi` (the cores screen shows pictures from the 26.11 system update on).
 3. Copy your Kickstarts and disks into `/amiga/`.
 4. Hold **C** while doing a hard reset, choose the core, and press **Space** to flash it.
 5. Start it from the same menu, or from NextZXOS with `.CORE`.
