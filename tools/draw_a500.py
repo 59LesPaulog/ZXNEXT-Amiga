@@ -28,6 +28,7 @@ for x in range(175,1420,24): rect(x,190,x+11,245,RIB)
 poly([(115,245),(1415,245),(1440,330),(1440,515),(115,515)],BODY)
 for i in range(5):
     y=264+i*22; rect(145,y,1415,y+11,RIB)   # nine on the real one; five fit here
+    for gx in range(250,930,86): rect(gx,y,gx+12,y+11,BODY)   # the left part is in short lengths
 # keyboard deck, with the step down from the raised section
 rect(70,515,1530,1065,BODY)
 rect(115,505,1440,522,STEP)
