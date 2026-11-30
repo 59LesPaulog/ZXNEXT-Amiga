@@ -1,9 +1,21 @@
 # AmigaNext: Amiga cores for the ZX Spectrum Next KS3
 
 AmigaNext turns a ZX Spectrum Next KS3 (board Issue 5) into a Commodore Amiga.
-It is a port of MiSTer's Minimig core. This is version 0.10.
+It is a port of MiSTer's Minimig core, by Mike Cottrell. This is version 0.12.
 
-There are two cores; build and install both, side by side.
+There are two cores; install both, side by side.
+
+## Download
+
+Get **`NEXTAmiga_0.12.zip`** from the [Releases page](https://github.com/RetroPortLab/ZXNEXT-Amiga/releases).
+It holds two ready-built core folders, `Amiga` and `Amiga AGA`. Copy both into
+`/machines/` on the Next's SD card, add your Kickstarts and disks to `/amiga/`
+(below), and start them from the cores screen. You only need Vivado if you want
+to build the cores yourself.
+
+**New in 0.12:** a redesigned menu (colour, icons, help bar), Eject for
+floppies, CDs and hard disks, machine pictures and details on the cores screen,
+and build fixes (see the [release notes](https://github.com/RetroPortLab/ZXNEXT-Amiga/releases)).
 
 | Core | CPU | Chipsets | Machines | Best for |
 | --- | --- | --- | --- | --- |
@@ -15,7 +27,8 @@ Both cores have:
 - **Video:** HDMI at 720 x 576, 50 Hz, with sound; VGA at 31 kHz, or 15 kHz RGB for SCART.
 - **Drives:** floppy disks (`.adf`) and hard disks (`.hdf`) from the SD card.
 - **Input:** a PS/2 keyboard and mouse, the Next's own keyboard, and two joystick ports.
-- **Menu:** an on-screen menu for disks, machine type, video and controls.
+- **Menu:** an on-screen menu for disks, machine type, video and controls, with colour, icons and a help bar.
+- **Cores screen:** a picture of the machine and its details on the Next's "Select Core" screen (SpecNext 26.11 system update).
 
 ## What you need
 
@@ -29,8 +42,8 @@ Both cores have:
 
 | Path | What goes there |
 | --- | --- |
-| `/machines/amiga/core3.bit` + `core.cfg` + `core.nxi` | The A500 core |
-| `/machines/amigaaga/core3.bit` + `core.cfg` + `core.nxi` | The AGA core |
+| `/machines/Amiga/core3.bit` + `core.cfg` + `core.nxi` | The A500 core (the folder name can be anything) |
+| `/machines/Amiga AGA/core3.bit` + `core.cfg` + `core.nxi` | The AGA core |
 | `/amiga/kick13.rom`, `kick204.rom`, `kick205.rom`, `kick31.rom`, `kick_a1200.rom` | Kickstarts, one per machine (`kick.rom` is the fallback) |
 | `/amiga/kick40060.CD32` + `/amiga/cd32_ext.rom` | The CD32 Kickstart and extended ROM (or a 1 MB `cd32.rom` holding both, extended ROM first) |
 | `/amiga/*.adf` | Floppy disks (subfolders are fine) |
@@ -52,12 +65,13 @@ ready-built (`fw/fw.hex`), so Vivado is the only tool you need.
 
 ```
 cd C:/amiganext/vivado
-source build.tcl
+set argv {}; source build.tcl
 set argv aga; source build.tcl
 ```
 
 The second line builds the A500 core, the third the AGA core. A good build
-ends with **0 Critical Warnings** and `AmigaNext: wrote ...`.
+ends with **0 Critical Warnings** and `AmigaNext: wrote ... (A500 core)` or
+`(AGA core)`.
 
 | Core | Output file |
 | --- | --- |
@@ -67,24 +81,29 @@ ends with **0 Critical Warnings** and `AmigaNext: wrote ...`.
 - Always type the `cd` line first in a new Tcl Shell, or you get `couldn't read file "build.tcl"`.
 - Type the commands in the Tcl Shell itself. `vivado -mode batch ... -tclargs aga` only works in a normal Command Prompt.
 - `vivado\build_windows.bat` builds both cores in one go from a Command Prompt.
+- Both cores can be built one after the other in the same Tcl Shell; each build starts from a clean design.
+- The build uses the newer of `fw\fw.hex` (ready-built) and `fw\build\fw.hex` (your own firmware build).
 
 ## Installing on the Next
 
 An Issue 5 board loads extra cores from files named `core3.bit`.
 
-1. Copy `amiganext.bit` to `/machines/amiga/core3.bit`, and `amiganext_aga.bit` to `/machines/amigaaga/core3.bit`.
-2. Copy the `core.cfg` and `core.nxi` from `sdcard/machines/amiga/` and `sdcard/machines/amigaaga/` into the same folders on the card. `core.cfg` names the core and gives the maker, year and author; `core.nxi` is its picture. The "Select Core" screen of the 26.11 firmware shows both; older firmware shows only the name.
+1. Copy `amiganext.bit` to `/machines/Amiga/core3.bit`, and `amiganext_aga.bit` to `/machines/Amiga AGA/core3.bit`.
+2. Copy the `core.cfg` and `core.nxi` from `sdcard/machines/amiga/` and `sdcard/machines/amigaaga/` into those folders. `core.cfg` names the core and gives the maker, year and author; `core.nxi` is its picture. The "Select Core" screen of the 26.11 firmware shows both; older firmware shows only the name.
 3. Copy your Kickstarts and disks into `/amiga/`.
-4. Hold **C** while doing a hard reset, choose the core, and press **Space** to flash it.
-5. Start it from the same menu, or from NextZXOS with `.CORE`.
+4. Hold **C** while doing a hard reset, choose the core, and flash it. When updating, choose **Update** (or **Update and start**): the Next runs the copy in its flash, so a new `core3.bit` does nothing until it is flashed.
+5. Start it from the same screen, or from NextZXOS with `.CORE`.
 
-The menu title shows the version (**AmigaNext 0.10**, plus **AGA** on the AGA
-core). To return to NextZXOS, hold the Next's **Reset** button for 2 seconds.
+The menu's title bar shows the version (**AmigaNext 0.12**) on the left and the
+core on the right (**A500**, **AGA** or **CD32**). To return to NextZXOS, hold the Next's **Reset** button for 2 seconds.
 
 ## The menu
 
 Open it with the Next's **Drive** button, **Extend + Enter** on the Next
 keyboard, or **F12** on a PS/2 keyboard. Cursor keys and Enter to choose, Esc to go back or close.
+The selected line has an orange bar; values that can be changed show arrows,
+and Left/Right change them. The bar at the bottom says which keys do what on
+the selected line, and turns red for a problem (no SD card, no Kickstart).
 
 | Button | What it does |
 | --- | --- |
@@ -96,19 +115,19 @@ keyboard, or **F12** on a PS/2 keyboard. Cursor keys and Enter to choose, Esc to
 
 | Line | What it does |
 | --- | --- |
-| DF0 / DF1 | Pick a floppy (`.adf`). On CD32, the DF1 line becomes **CD:** |
+| DF0 / DF1 | Pick a floppy (`.adf`). On CD32, the DF1 line becomes **CD** |
 | DH0 / DH1 | Pick a hard disk (`.hdf`); restarts the Amiga |
 | Machine | A stock Amiga in one go (below) |
-| Kick | Pick a Kickstart by hand |
+| Kickstart | Pick a Kickstart by hand |
 | Chipset | OCS, ECS, AGA, CD32 (AGA and CD32 on the AGA core only) |
 | Chip RAM | 512K, 1M, 1.5M, 2M |
 | Extra RAM | none, 512K slow, 1M slow, 1M fast (fast: AGA core) |
 | CPU | AGA core: 68000, 68010, 68020, 68020 turbo |
-| Video options... | Scanlines, HDMI width and position, VGA mode, status boxes |
-| Options and controls... | Joystick port swap, HDMI audio, buttons as keys |
+| Video | Scanlines, HDMI width and position, VGA mode, status boxes |
+| Controls and audio | Joystick port swap, HDMI audio, buttons as keys |
 | Reset Amiga / Exit menu | |
 
-To eject a floppy, CD or hard disk, press Delete on its line, or press Enter on it and choose `<< Eject >>` at the top of the file list (handy from a joypad). For a CD32 game that asks for another disc, choose the next disc's `.cue` the same way; the game sees the disc being swapped. Settings save themselves.
+To eject a floppy, CD or hard disk, press Delete on its line, or press Enter on it and choose **Eject** at the top of the file list (handy from a joypad). File lists show the folder you are in and a scroll bar; type a letter to jump to it. For a CD32 game that asks for another disc, choose the next disc's `.cue` the same way; the game sees the disc being swapped. Settings save themselves.
 
 ### Machine presets
 
@@ -120,7 +139,7 @@ Enter or Right picks the next machine, Left the previous one.
 | A500: KS 1.3, 512K chip + 512K slow | A500: 68000, KS 1.3 |
 | A500+: KS 2.04, 1 MB chip | A600: 68000, KS 2.05 |
 | A600: KS 2.05, 1 MB chip | A1200: 2 MB chip |
-| A500 expanded: 1 MB chip + 1 MB slow | A1200 + 1 MB fast RAM |
+| A500 + 1 MB: 1 MB chip + 1 MB slow | A1200 + 1 MB fast RAM |
 | Custom | CD32 |
 | | Custom |
 
@@ -240,7 +259,7 @@ later, and works as the Amiga mouse in port 1.
 joystick-port stick or pad (the four directions, fire 1 and 2, and a Mega
 Drive pad's A, X, Y, Z and Start) can type an Amiga key instead.
 
-1. Open **Options and controls...** and move to the control, for example **Fire 2 (C)**.
+1. Open **Controls and audio** and move to the control, for example **Fire 2 (C)**.
 2. Press Enter. The line shows "press a key".
 3. Press the Amiga key you want, on either keyboard.
 4. Backspace on a line sets it back to joystick.
