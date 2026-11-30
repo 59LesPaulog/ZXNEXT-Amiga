@@ -107,12 +107,15 @@ static int sd_read_multi(uint32_t lba, uint8_t *buf, uint32_t count)
 	xfer(0xFF);
 	xfer(0x4C); xfer(0); xfer(0); xfer(0); xfer(0); xfer(0x61);   // CMD12
 	xfer(0xFF);                                                    // stuff byte
-	uint8_t r = 0xFF;
-	for (int i = 0; i < 10 && (r = xfer(0xFF)) == 0xFF; i++) ;
+	// A real card keeps streaming the next block for a byte or two after CMD12,
+	// so the first non-FF byte is often data, not R1.  The blocks we asked for
+	// already arrived intact; like ChaN's driver, don't fail on the R1 value
+	// (the sim card answered cleanly, hardware made multi-sector reads fail).
+	for (int i = 0; i < 16 && (xfer(0xFF) & 0x80); i++) ;
 	uint32_t t = millis();
 	while (xfer(0xFF) != 0xFF && millis() - t < 200) ;            // busy
 	cs(0);
-	return ok && r == 0;
+	return ok;
 }
 
 int sd_write(uint32_t lba, const uint8_t *buf)
