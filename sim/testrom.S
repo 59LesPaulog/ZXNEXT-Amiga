@@ -211,6 +211,19 @@ slowfail:
 	move.w	#0x000f, 0x180(%a5)     // blue
 	move.w	#0xBAD2, (%a6)
 done:
+	// Paula: square wave on channels 0 (left) and 1 (right) from chip RAM $2000
+	lea	0x2000, %a0
+	move.l	#0x7F7F7F7F, (%a0)
+	move.l	#0x80808080, 4(%a0)
+	move.l	#0x2000, 0xa0(%a5)      // AUD0LC
+	move.w	#4, 0xa4(%a5)           // AUD0LEN (words)
+	move.w	#200, 0xa6(%a5)         // AUD0PER
+	move.w	#64, 0xa8(%a5)          // AUD0VOL
+	move.l	#0x2000, 0xb0(%a5)      // AUD1LC
+	move.w	#4, 0xb4(%a5)
+	move.w	#300, 0xb6(%a5)
+	move.w	#32, 0xb8(%a5)
+	move.w	#0x8203, 0x96(%a5)      // DMACON: DMAEN, AUD0, AUD1
 	move.w	#0, %d7
 loop:	add.w	#1, %d7
 	move.w	%d7, 2(%a6)             // heartbeat at $102

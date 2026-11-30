@@ -17,6 +17,9 @@ endmodule
 
 module hdmi_tb;
 
+import "DPI-C" function void hdmi_tick(input int q0, input int q1, input int q2, input int rgb, input int de, input int vs);
+import "DPI-C" function int  hdmi_report(input int lo_cts, input int hi_cts);
+
 reg clk_sys = 0, clk_pix = 0, clk_x5 = 0;
 always #17280 clk_sys = ~clk_sys;                  // 34.56 ns  (216 units)
 initial forever begin                               // 36.32 ns  (227 units), x5 aligned
@@ -40,10 +43,18 @@ wire [23:0] rgb_in = de_in ? {ly, lx, 3'b101} : 24'd0;
 reg rst = 1;
 initial #1000000 rst = 0;
 
+// audio: 48 kHz sawtooth from clk_sys, as the core makes pcm_ce
+reg [24:0] pacc = 0; reg pcm_ce = 0; reg [15:0] saw = 0;
+always @(posedge clk_sys) begin
+	pcm_ce <= 0;
+	if (pacc >= 25'd28375000 - 25'd48000) begin pacc <= pacc + 25'd48000 - 25'd28375000; pcm_ce <= 1; saw <= saw + 16'd1000; end
+	else pacc <= pacc + 25'd48000;
+end
+
 wire [3:0] tp, tn;
 hdmi_576p dut (
 	.clk_sys(clk_sys), .rgb_in(rgb_in), .de_in(de_in), .vs_in(vs_in),
-	.pcm_l(16'h1234), .pcm_r(16'h5678), .pcm_ce(hc == 0), .dvi_mode(1'b0),
+	.pcm_l(saw), .pcm_r(~saw), .pcm_ce(pcm_ce), .dvi_mode(1'b0),
 	.clk_pix(clk_pix), .clk_x5(clk_x5), .rst(rst), .tmds_p(tp), .tmds_n(tn));
 
 // ---------------------------------------------------------------- checks
@@ -54,6 +65,8 @@ reg hs_d = 0, vs_d = 0, de_d = 0;
 reg [9:0] hp = 0, vp = 0;
 
 // the registered outputs correspond to the previous clock's h/v
+always @(posedge clk_pix) if (!dut.rst_pix[3]) hdmi_tick(dut.tmds0, dut.tmds1, dut.tmds2, dut.rgb_o, dut.de_o, dut.vs_o);
+
 always @(posedge clk_pix) begin
 	hp <= dut.h; vp <= dut.v;
 	hs_d <= dut.hs_o; vs_d <= dut.vs_o; de_d <= dut.de_o;
@@ -108,10 +121,12 @@ always @* begin
 	ser_bad = bounds - ser_ok;
 end
 
+integer ok;
 initial begin
 	#(64'd90_000_000_000);
 	$display("frames %0d  boundaries %0d  pixels ok %0d  serial words ok %0d bad %0d  errors %0d", frames, bounds, pix_ok, ser_ok, ser_bad, errs);
-	if (errs == 0 && frames >= 3 && pix_ok > 800000 && ser_bad == 0 && ser_ok > 100000) $display("HDMI576 PASS");
+	ok = hdmi_report(26990, 27010);
+	if (ok && errs == 0 && frames >= 3 && pix_ok > 800000 && ser_bad == 0 && ser_ok > 100000) $display("HDMI576 PASS");
 	else $display("HDMI576 FAIL");
 	$finish;
 end

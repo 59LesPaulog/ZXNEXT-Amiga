@@ -158,7 +158,19 @@ always @(posedge clk_sys) begin
 	if (core.mouse_buttons[0]) ms_btn <= ms_btn | 1;
 	if (ms_btn[0] && !core.mouse_buttons[0]) ms_btn <= ms_btn | 2;
 end
+// Paula output as it reaches HDMI/the DACs (pcm_l/r at the 48 kHz strobe)
+integer pl_min = 0, pl_max = 0, pr_min = 0, pr_max = 0, pl_flips = 0;
+reg pl_pos = 0;
+always @(posedge clk_sys) if (pcm_ce) begin
+	if ($signed(pcm_l) < pl_min) pl_min <= $signed(pcm_l);
+	if ($signed(pcm_l) > pl_max) pl_max <= $signed(pcm_l);
+	if ($signed(pcm_r) < pr_min) pr_min <= $signed(pcm_r);
+	if ($signed(pcm_r) > pr_max) pr_max <= $signed(pcm_r);
+	if (($signed(pcm_l) > 4000) != pl_pos && ($signed(pcm_l) > 4000 || $signed(pcm_l) < -4000)) begin pl_pos <= $signed(pcm_l) > 4000; pl_flips <= pl_flips + 1; end
+end
 final begin
+	$display("[tb] Paula audio: left %0d..%0d (%0d swings), right %0d..%0d  %s", pl_min, pl_max, pl_flips, pr_min, pr_max,
+		(pl_max > 4000 && pl_min < -4000 && pl_flips > 100 && pr_max > 2000 && pr_min < -2000) ? "PASS" : "FAIL");
 	$display("[tb] ps2 mouse (channel %0d): %0d commands, %0d packets sent; Amiga got %0d x / %0d y moves, x %0d y %0d, JOY0DAT %04X, wheel %0d, left button %s",
 		`TB_MOUSE_CH, mouse.ncmd, mouse.npkt, ms_nx, ms_ny, ms_x, ms_y,
 		{core.minimig.USERIO1.ycount, core.minimig.USERIO1.xcount}, core.minimig.USERIO1.mouse0scr,
