@@ -293,6 +293,11 @@ Coming soon:
 
 # For developers
 
+## Core pictures (`core.nxi`)
+
+The cores screen shows `core.nxi` from the core's folder. It is a 512-byte palette (256 entries, 2 bytes each as nextreg 0x44 takes them), then 258 x 108 pixels at 8 bits, column by column, each column from the top: 28,376 bytes. Entries 0-15 are the screen's fixed colours and 227 is transparent. `tools/mknxi.py picture.png core.nxi` makes one from any PNG or BMP (resized to 258 x 108); `tools/mknxi.py -d core.nxi preview.png` shows one. The sources of the two pictures are `assets/core_a500.png` and `assets/core_aga.png`.
+
+
 ## Simulation (Linux)
 
 ```
