@@ -34,6 +34,21 @@ rect(52,305,218,347,(255,255,255)); rect(52,345,218,349,BODY_SH)
 for i,c in enumerate([(60,60,60),(60,60,60),(40,200,40)]):
     y=362+i*25; rect(1378,y,1422,y+9,c)
 
+
+# pixel letters for the embossed name (drawn after the picture is shrunk)
+GLYPH={"N":["10001","11001","11001","10101","10011","10011","10001"],
+       "E":["11111","10000","10000","11110","10000","10000","11111"],
+       "X":["10001","10001","01010","00100","01010","10001","10001"],
+       "T":["11111","00100","00100","00100","00100","00100","00100"]}
+def emboss_px(img,text,cx,y,hi,sh):
+    w=len(text)*7-2; x0=round(cx-w/2); dd=ImageDraw.Draw(img)
+    for pass_,col,o in ((0,sh,1),(1,hi,0)):
+        for i,ch in enumerate(text):
+            for r,line in enumerate(GLYPH[ch]):
+                for c,b in enumerate(line):
+                    if b=="1":
+                        x=x0+i*7+c*1+o; dd.rectangle([x,y+r+o,x+(1 if c<4 else 0),y+r+o],fill=col) if False else dd.point((x,y+r+o),fill=col)
+
 def key(x0,y0,x1,y1,grey=False):
     top,sh=(KG,KG_SH) if grey else (KW,KW_SH)
     rect(x0,y0,x1,y1,sh)
@@ -71,4 +86,7 @@ key(KX[3],KY[1],KX[3]+kw,KY[1]+kh,True); key(KX[3],KY[2],KX[3]+kw,KY[2]+kh,True)
 key(KX[3],KY[3],KX[3]+kw,KY[4]+kh,True)          # enter, two rows
 key(KX[0],KY[4],KX[1]+kw,KY[4]+kh,False); key(KX[2],KY[4],KX[2]+kw,KY[4]+kh,False)
 
-im.resize((W,H),Image.BOX).quantize(colors=64,dither=Image.Dither.NONE).convert('RGB').save(sys.argv[1])
+out=im.resize((W,H),Image.BOX).quantize(colors=64,dither=Image.Dither.NONE).convert('RGB')
+cx,cy=proj(1160, 395)
+emboss_px(out,'NEXT',cx/S,round(cy/S)-5,(255, 255, 255),(146, 146, 146))   # where the real one says AMIGA
+out.save(sys.argv[1])
