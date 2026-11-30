@@ -108,7 +108,7 @@ keyboard, or **F12** on a PS/2 keyboard. Cursor keys and Enter to choose, Esc to
 | Options and controls... | Joystick port swap, HDMI audio, buttons as keys |
 | Reset Amiga / Exit menu | |
 
-Backspace on a drive line ejects that disk. Settings save themselves.
+To eject a floppy, CD or hard disk, press Delete on its line, or press Enter on it and choose `<< Eject >>` at the top of the file list (handy from a joypad). For a CD32 game that asks for another disc, choose the next disc's `.cue` the same way; the game sees the disc being swapped. Settings save themselves.
 
 ### Machine presets
 

@@ -13,7 +13,7 @@
 #include "cdimg.h"
 #include "cd32.h"
 
-#define VERSION "AmigaNext 0.10"
+#define VERSION "AmigaNext 0.11"
 
 static FATFS fs;
 static int sd_mounted;
@@ -431,6 +431,15 @@ static void scan_dir(void)
 		char *t = file_names[a]; file_names[a] = file_names[b]; file_names[b] = t;
 		uint8_t td = file_isdir[a]; file_isdir[a] = file_isdir[b]; file_isdir[b] = td;
 	}
+	// a loaded drive gets an eject line at the top (works from a joypad too)
+	int loaded = file_target == T_CD ? cd_path[0] != 0 :
+	             file_target <= T_DF1 ? df[file_target].status != 0 :
+	             file_target >= T_HD0 ? ide_present(file_target - T_HD0) : 0;
+	if (loaded && file_count < MAX_FILES) {
+		static char ej[] = "<< Eject >>";
+		for (int i = file_count; i > 0; i--) { file_names[i] = file_names[i - 1]; file_isdir[i] = file_isdir[i - 1]; }
+		file_names[0] = ej; file_isdir[0] = 2; file_count++;
+	}
 }
 
 enum { MI_DF0, MI_DF1, MI_HD0, MI_HD1, MI_MACHINE, MI_KICK, MI_CHIP, MI_CHIPRAM, MI_EXTRAM, MI_CPU, MI_VIDEO, MI_OPTS, MI_RESET, MI_EXIT, MAIN_ITEMS };
@@ -468,7 +477,8 @@ static void draw_menu(void)
 			snprintf_(line, sizeof(line), " %s", it[i]);
 			osd_print(1 + i, line, i == menu_sel);
 		}
-		osd_print(15, " Drive btn or Ext+Enter = menu", 0);
+		if (menu_sel <= MI_HD1) osd_print(15, cd32 && menu_sel == MI_DF1 ? " Enter: choose CD  Del: eject" : " Enter: choose  Del: eject", 0);
+		else osd_print(15, " Drive btn or Ext+Enter = menu", 0);
 		if (!sd_mounted) osd_print(15, " ** No SD card / FAT32 **", 1);
 		else if (cd32 && !cd32_kick[0]) osd_print(15, " Put cd32.rom in /amiga/", 1);
 		else if (!cd32 && !kick_path[0]) osd_print(15, " Put kick.rom in /amiga/", 1);
@@ -511,7 +521,7 @@ static void draw_menu(void)
 		for (int i = 0; i < 14; i++) {
 			int n = menu_top + i;
 			if (n >= file_count) break;
-			snprintf_(line, sizeof(line), file_isdir[n] ? " <%s>" : " %s", file_names[n]);
+			snprintf_(line, sizeof(line), file_isdir[n] == 1 ? " <%s>" : " %s", file_names[n]);
 			osd_print(1 + i, line, n == menu_sel);
 		}
 		if (!file_count) osd_print(2, " (no files)", 0);
@@ -693,6 +703,15 @@ static void menu_key(int k)
 			break;
 		case MK_ENTER:
 			if (!file_count) break;
+			if (file_isdir[menu_sel] == 2) {   // eject
+				if (file_target == T_CD) set_cd(0);
+				else if (file_target >= T_HD0) { set_hd(file_target - T_HD0, 0); }
+				else EjectFloppy(&df[file_target]);
+				cfg_save();
+				menu_mode = M_MAIN;
+				menu_sel = file_target == T_CD ? MI_DF1 : file_target >= T_HD0 ? MI_HD0 + file_target - T_HD0 : file_target;
+				break;
+			}
 			if (file_isdir[menu_sel]) {
 				if (!strcmp(file_names[menu_sel], "..")) {
 					char *s = strrchr(cur_dir, '/');
