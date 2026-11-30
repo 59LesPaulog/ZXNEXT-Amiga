@@ -42,10 +42,14 @@ static const char amiga_chr[0x40] = {
 	'<','z','x','c','v','b','n','m',',','.','/',0,'.','7','8','9',
 };
 
+static int capturing;
+void input_capture(int on) { capturing = on; }
+
 static void key_event(uint8_t amiga, int down)
 {
 	if (osd_visible()) {
 		if (!down) return;
+		if (capturing) { capturing = 0; menu_push(MK_KEY | (amiga & 0x7F)); return; }
 		switch (amiga) {
 		case 0x4C: menu_push(MK_UP); break;
 		case 0x4D: menu_push(MK_DOWN); break;
@@ -323,6 +327,52 @@ static void buttons_poll(void)
 	btn_prev = b;
 }
 
+// ------------------------------------------------------------ joystick buttons as keys
+static const char *const key_names[0x68] = {
+	"`","1","2","3","4","5","6","7","8","9","0","-","=","\\",0,"KP 0",
+	"Q","W","E","R","T","Y","U","I","O","P","[","]",0,"KP 1","KP 2","KP 3",
+	"A","S","D","F","G","H","J","K","L",";","'","#",0,"KP 4","KP 5","KP 6",
+	"<","Z","X","C","V","B","N","M",",",".","/",0,"KP .","KP 7","KP 8","KP 9",
+	"Space","Backspace","Tab","KP Enter","Return","Esc","Del",0,0,0,"KP -",0,"Up","Down","Right","Left",
+	"F1","F2","F3","F4","F5","F6","F7","F8","F9","F10","KP (","KP )","KP /","KP *","KP +","Help",
+	"L Shift","R Shift","Caps Lock","Ctrl","L Alt","R Alt","L Amiga","R Amiga",
+};
+
+const char *amiga_key_name(uint8_t code)
+{
+	if (code == JOYMAP_NONE) return "joystick";
+	if (code < 0x68 && key_names[code]) return key_names[code];
+	return "?";
+}
+
+static uint8_t joymap[JI_COUNT] = { 0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF };
+static int     joymap_port;
+static uint16_t joy_prev;
+
+void input_set_joymap(const uint8_t *map, int port)
+{
+	// release whatever the old mapping held down
+	for (int i = 0; i < JI_COUNT; i++)
+		if (joymap[i] != JOYMAP_NONE && ((joy_prev >> i) & 1)) amiga_key(joymap[i], 0);
+	memcpy(joymap, map, JI_COUNT);
+	joymap_port = port;
+	joy_prev = 0;
+	uint32_t mask = 0;
+	for (int i = 0; i < JI_COUNT; i++) if (joymap[i] != JOYMAP_NONE) mask |= 1u << i;
+	JOY_MASK = port ? mask << 11 : mask;   // the Amiga no longer sees mapped inputs as joystick
+}
+
+static void joymap_poll(void)
+{
+	uint16_t j = (JOY_RAW >> (joymap_port ? 11 : 0)) & 0x7FF;
+	if (osd_visible()) j = 0;              // the menu has the controls
+	uint16_t ch = j ^ joy_prev;
+	if (!ch) return;
+	for (int i = 0; i < JI_COUNT; i++)
+		if (((ch >> i) & 1) && joymap[i] != JOYMAP_NONE) amiga_key(joymap[i], (j >> i) & 1);
+	joy_prev = j;
+}
+
 // ------------------------------------------------------------ public
 void input_init(void)
 {
@@ -339,4 +389,5 @@ void input_poll(void)
 	while ((v = PS2_MOUSE) & 0x100) ps2_byte(1, (uint8_t)v);
 	membrane_poll();
 	buttons_poll();
+	joymap_poll();
 }

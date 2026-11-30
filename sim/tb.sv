@@ -195,6 +195,28 @@ always @(posedge clk_sys) begin
 end
 `endif
 
+// joystick: fire 2 (pin 9) held for 100 ms, starting 50 ms after the PS/2 mouse
+// starts streaming (the firmware is in its main loop by then); the test config
+// maps it to Space, so the Amiga should get Space down/up and never see fire 2
+integer jcyc = 0, jstart = 0; reg tb_fire2 = 0;
+wire [5:0] tb_joy = {~tb_fire2, 5'h1F};          // {p9, p6, p4, p3, p2, p1}, active low
+always @(posedge clk_sys) begin
+	if (jstart == 0 && mouse.npkt > 0) jstart <= 1;
+	if (jstart) jcyc <= jcyc + 1;
+	tb_fire2 <= jstart && jcyc >= 1418750 && jcyc < 4256250;
+end
+integer kspace_dn = 0, kspace_up = 0, fire2_seen = 0; reg k_lvl = 0;
+always @(posedge clk_sys) begin
+	k_lvl <= core.kbd_mouse_level;
+	if (k_lvl != core.kbd_mouse_level && core.kbd_mouse_type == 2) begin
+		if (core.kbd_mouse_data == 8'h40) kspace_dn <= kspace_dn + 1;
+		if (core.kbd_mouse_data == 8'hC0) kspace_up <= kspace_up + 1;
+	end
+	if (jstart && !core.minimig.USERIO1._sjoy2[5]) fire2_seen <= fire2_seen + 1;   // the joystick port (port 1 still has its own fire 2)
+end
+final $display("[tb] joystick fire 2 as Space: %0d down, %0d up, fire 2 seen by the Amiga %0d cycles  %s",
+	kspace_dn, kspace_up, fire2_seen, (kspace_dn == 1 && kspace_up == 1 && fire2_seen == 0) ? "PASS" : "FAIL");
+
 // firmware log (the pin also carries the CD32 pad select in CD32 mode)
 assign uart_tx = core.soc_uart_tx;
 
@@ -222,7 +244,7 @@ amiganext_core core
 	.ps2_dat_low (ps2_dat_low),
 	.keyb_row_n  (),
 	.keyb_col_n  (7'h7F),
-	.joy_pins    (6'h3F),
+	.joy_pins    (tb_joy),
 	.joy_sel     (),
 	.buttons_n   (3'b111),
 	.uart_tx     (),

@@ -13,7 +13,7 @@
 #include "cdimg.h"
 #include "cd32.h"
 
-#define VERSION "AmigaNext 0.8"
+#define VERSION "AmigaNext 0.9"
 
 static FATFS fs;
 static int sd_mounted;
@@ -54,6 +54,8 @@ static const uint8_t cpu_bits[] = { 0x00, 0x01, 0x03 | 0x08, 0x03 | 0x0C };   //
 static const char *chipset_name(void) { return cd32 ? "CD32" : chipset == 0x10 ? "AGA" : chipset ? "ECS" : "OCS"; }
 static uint8_t video15k = 0;
 static uint8_t hdmi_audio = 1;
+static uint8_t joyswap;              // Next left port -> Amiga port 1 instead of 2
+static uint8_t keymap[JI_COUNT] = { 0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF };   // joystick port buttons as keys
 static char hd_path[2][PATH_LEN];
 
 static const char *search_dirs[] = { "/amiga", "/machines/amiga", "" };
@@ -104,6 +106,14 @@ static void cfg_save(void)
 	snprintf_(line, sizeof(line), "cpu=%u\n", cputype);                  f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "video=%s\n", video15k ? "15k" : "31k"); f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "hdmi_audio=%u\n", hdmi_audio);        f_write(&f, line, strlen(line), &n);
+	snprintf_(line, sizeof(line), "joyswap=%u\n", joyswap);              f_write(&f, line, strlen(line), &n);
+	{
+		char *q = line; strcpy(q, "keymap="); q += 7;
+		static const char hx[] = "0123456789ABCDEF";
+		for (int i = 0; i < JI_COUNT; i++) { *q++ = hx[keymap[i] >> 4]; *q++ = hx[keymap[i] & 15]; }
+		*q++ = '\n'; *q = 0;
+		f_write(&f, line, strlen(line), &n);
+	}
 	snprintf_(line, sizeof(line), "hd0=%s\n", hd_path[0]);                f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "hd1=%s\n", hd_path[1]);                f_write(&f, line, strlen(line), &n);
 	if (aga_build) {
@@ -119,8 +129,8 @@ static void cfg_load(char *df0, char *df1)
 	FIL f; UINT n;
 	df0[0] = df1[0] = 0;
 	if (f_open(&f, cfg_name(), FA_READ) != FR_OK) return;
-	char data[8 * PATH_LEN + 300];
-	f_read(&f, data, sizeof(data) - 1, &n);
+	char *data = (char *)scratch;      // 4 KB shared buffer
+	f_read(&f, data, sizeof(scratch) - 1, &n);
 	data[n] = 0;
 	f_close(&f);
 	for (char *l = data; *l; ) {
@@ -142,6 +152,15 @@ static void cfg_load(char *df0, char *df1)
 			else if (!strcmp(l, "cpu")) cputype = atoi_(v) & 3;
 			else if (!strcmp(l, "video")) video15k = !strcmp(v, "15k");
 			else if (!strcmp(l, "hdmi_audio")) hdmi_audio = v[0] != '0';
+			else if (!strcmp(l, "joyswap")) joyswap = v[0] == '1';
+			else if (!strcmp(l, "keymap")) {
+				for (int i = 0; i < JI_COUNT && v[2 * i] && v[2 * i + 1]; i++) {
+					int hi = v[2 * i], lo = v[2 * i + 1];
+					hi = hi <= '9' ? hi - '0' : (hi | 32) - 'a' + 10;
+					lo = lo <= '9' ? lo - '0' : (lo | 32) - 'a' + 10;
+					keymap[i] = (hi << 4) | lo;
+				}
+			}
 			else if (!strcmp(l, "hd0")) strlcpy_(hd_path[0], v, sizeof(hd_path[0]));
 			else if (!strcmp(l, "hd1")) strlcpy_(hd_path[1], v, sizeof(hd_path[1]));
 			else if (!strcmp(l, "cd32")) cd32 = v[0] == '1';
@@ -285,6 +304,7 @@ static int find_kickstart(void)
 static void set_misc(void)
 {
 	misc_shadow = (video15k ? MISC_RGB15K : 0) | (hdmi_audio ? 0 : MISC_DVI) | (kick1mb ? MISC_KICK1MB : 0) | (cd32 ? MISC_CD32 : 0);
+	for (int i = JI_X; i < JI_COUNT; i++) if (keymap[i] != JOYMAP_NONE) misc_shadow |= MISC_MDPAD;
 	MISC = misc_shadow;
 }
 
@@ -320,7 +340,8 @@ static void apply_config(int reload_kick)
 
 	spi_uio_cmd16(UIO_MM2_VID, 0);
 	spi_uio_cmd8(UIO_MM2_AUD, 0);
-	spi_uio_cmd16(UIO_MM2_JOY, cd32 ? 0x04 : 0);   // CD32 pads on both ports
+	spi_uio_cmd16(UIO_MM2_JOY, (joyswap ? 0x08 : 0) | (cd32 ? 0x04 : 0));   // swap ports; CD32 pads
+	input_set_joymap(keymap, !joyswap);   // Minimig: _joy1 (Next port 2) feeds Amiga port 2 unless swapped
 	if (cd32) cd32_init();
 }
 
@@ -338,14 +359,14 @@ static void set_cd(const char *path)
 }
 
 // ------------------------------------------------------------ menu
-enum { M_MAIN, M_FILES };
+enum { M_MAIN, M_FILES, M_OPTS };
 // file targets: 0/1 = DF0/DF1, 2 = Kickstart, 3/4 = HD0/HD1
 enum { T_DF0, T_DF1, T_KICK, T_HD0, T_HD1, T_CD };
 static int menu_mode, menu_sel, menu_top, file_target;
 static char cur_dir[128] = "/amiga";
 
 #define MAX_FILES 256
-static char  name_pool[8192];       // full long names, packed: a cut name can't be opened
+static char  name_pool[6144];       // full long names, packed: a cut name can't be opened
 static int   pool_used;
 static char *file_names[MAX_FILES];
 static uint8_t file_isdir[MAX_FILES];
@@ -394,7 +415,11 @@ static void scan_dir(void)
 	}
 }
 
-enum { MI_DF0, MI_DF1, MI_HD0, MI_HD1, MI_MACHINE, MI_KICK, MI_CHIP, MI_CHIPRAM, MI_EXTRAM, MI_CPU, MI_VGA, MI_HDMI, MI_RESET, MI_EXIT, MAIN_ITEMS };
+enum { MI_DF0, MI_DF1, MI_HD0, MI_HD1, MI_MACHINE, MI_KICK, MI_CHIP, MI_CHIPRAM, MI_EXTRAM, MI_CPU, MI_OPTS, MI_RESET, MI_EXIT, MAIN_ITEMS };
+// options page: three settings, then the joystick port's inputs as keys
+enum { OI_SWAP, OI_VGA, OI_HDMI, OI_MAP0, OPT_ITEMS = OI_MAP0 + JI_COUNT };
+static const char *const ji_names[JI_COUNT] = { "Right", "Left", "Down", "Up", "Fire 1 (B)", "Fire 2 (C)", "Pad X", "Pad A", "Pad Z", "Pad Y", "Pad Start" };
+static int capture_item = -1;
 
 static void draw_menu(void)
 {
@@ -415,8 +440,7 @@ static void draw_menu(void)
 		snprintf_(it[MI_CHIPRAM], 34, "Chip RAM: %s", chipram_names[chipram]);
 		snprintf_(it[MI_EXTRAM], 34, "Extra RAM: %s", extram_names[extram]);
 		snprintf_(it[MI_CPU], 34, "CPU: %s", aga_build ? cpu_names[cputype] : "68000 (cycle exact)");
-		snprintf_(it[MI_VGA],  34, "VGA: %s", video15k ? "15 kHz RGB" : "31 kHz");
-		snprintf_(it[MI_HDMI], 34, "HDMI audio: %s", hdmi_audio ? "on" : "off (DVI)");
+		snprintf_(it[MI_OPTS], 34, "Options and controls...");
 		snprintf_(it[MI_RESET], 34, "Reset Amiga");
 		snprintf_(it[MI_EXIT], 34, "Exit menu");
 		for (int i = 0; i < MAIN_ITEMS; i++) {
@@ -427,6 +451,22 @@ static void draw_menu(void)
 		if (!sd_mounted) osd_print(15, " ** No SD card / FAT32 **", 1);
 		else if (cd32 && !cd32_kick[0]) osd_print(15, " Put cd32.rom in /amiga/", 1);
 		else if (!cd32 && !kick_path[0]) osd_print(15, " Put kick.rom in /amiga/", 1);
+	}
+	else if (menu_mode == M_OPTS) {
+		osd_print(0, "         Options", 0);
+		for (int i = 0; i < OPT_ITEMS; i++) {
+			char t[34];
+			if (i == OI_SWAP) snprintf_(t, 34, "Joysticks: %s", joyswap ? "Next 1 = Amiga 2" : "Next 2 = Amiga 2");
+			else if (i == OI_VGA) snprintf_(t, 34, "VGA: %s", video15k ? "15 kHz RGB" : "31 kHz");
+			else if (i == OI_HDMI) snprintf_(t, 34, "HDMI audio: %s", hdmi_audio ? "on" : "off (DVI)");
+			else {
+				int j = i - OI_MAP0;
+				snprintf_(t, 34, "%-10s -> %s", ji_names[j], i == capture_item ? "press a key" : amiga_key_name(keymap[j]));
+			}
+			snprintf_(line, sizeof(line), " %s", t);
+			osd_print(1 + i, line, i == menu_sel);
+		}
+		osd_print(15, capture_item >= 0 ? " Press the Amiga key to use" : " Enter: set key  Bksp: joystick", 0);
 	}
 	else {
 		snprintf_(line, sizeof(line), " %s", cur_dir[0] ? cur_dir : "/");
@@ -469,6 +509,12 @@ static void set_hd(int unit, const char *path)
 	ide_open(unit, hd_path[unit]);
 	apply_config(0);
 	cfg_save();
+}
+
+static void apply_joystick(void)
+{
+	spi_uio_cmd16(UIO_MM2_JOY, (joyswap ? 0x08 : 0) | (cd32 ? 0x04 : 0));
+	input_set_joymap(keymap, !joyswap);
 }
 
 // first Kickstart of the list that exists on the card
@@ -541,11 +587,41 @@ static void menu_key(int k)
 			case MI_CHIPRAM: if (cd32) break; machine = -1; chipram = (chipram + 1) & 3; apply_config(0); cfg_save(); break;
 			case MI_EXTRAM:  if (cd32) break; machine = -1; extram = (extram + 1) % (aga_build ? 4 : 3); apply_config(0); cfg_save(); break;
 			case MI_CPU:     if (aga_build) { machine = -1; cputype = (cputype + 1) & 3; apply_config(0); cfg_save(); } break;
-			case MI_VGA:  video15k ^= 1; set_misc(); cfg_save(); break;
-			case MI_HDMI: hdmi_audio ^= 1; set_misc(); cfg_save(); break;
+			case MI_OPTS: if (k == MK_ENTER || k == MK_RIGHT) { menu_mode = M_OPTS; menu_sel = 0; capture_item = -1; } break;
 			case MI_RESET: amiga_reset(); menu_close(); return;
 			case MI_EXIT: menu_close(); return;
 			}
+			break;
+		}
+	}
+	else if (menu_mode == M_OPTS) {
+		if (capture_item >= 0) {
+			if (k & MK_KEY) {
+				keymap[capture_item - OI_MAP0] = k & 0x7F;
+				capture_item = -1;
+				set_misc();
+				input_set_joymap(keymap, !joyswap);
+				cfg_save();
+			}
+		}
+		else switch (k) {
+		case MK_UP:   menu_sel = (menu_sel + OPT_ITEMS - 1) % OPT_ITEMS; break;
+		case MK_DOWN: menu_sel = (menu_sel + 1) % OPT_ITEMS; break;
+		case MK_ESC:  menu_mode = M_MAIN; menu_sel = MI_OPTS; break;
+		case MK_BACK:
+			if (menu_sel >= OI_MAP0) {
+				keymap[menu_sel - OI_MAP0] = JOYMAP_NONE;
+				set_misc();
+				input_set_joymap(keymap, !joyswap);
+				cfg_save();
+			}
+			else { menu_mode = M_MAIN; menu_sel = MI_OPTS; }
+			break;
+		case MK_LEFT: case MK_RIGHT: case MK_ENTER:
+			if (menu_sel == OI_SWAP) { joyswap ^= 1; apply_joystick(); cfg_save(); }
+			else if (menu_sel == OI_VGA) { video15k ^= 1; set_misc(); cfg_save(); }
+			else if (menu_sel == OI_HDMI) { hdmi_audio ^= 1; set_misc(); cfg_save(); }
+			else if (k == MK_ENTER) { capture_item = menu_sel; input_capture(1); }
 			break;
 		}
 	}

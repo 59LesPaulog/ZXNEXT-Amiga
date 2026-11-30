@@ -102,7 +102,8 @@ static void vformat(void (*put)(char, void *), void *ctx, const char *fmt, va_li
 	for (; *fmt; fmt++) {
 		if (*fmt != '%') { put(*fmt, ctx); continue; }
 		fmt++;
-		char pad = ' '; int width = 0;
+		char pad = ' '; int width = 0, left = 0;
+		if (*fmt == '-') { left = 1; fmt++; }
 		if (*fmt == '0') { pad = '0'; fmt++; }
 		while (*fmt >= '0' && *fmt <= '9') width = width * 10 + (*fmt++ - '0');
 		if (*fmt == 'l') fmt++;
@@ -114,8 +115,10 @@ static void vformat(void (*put)(char, void *), void *ctx, const char *fmt, va_li
 		case 's': { const char *s = va_arg(ap, const char *); int l = 0;
 			if (!s) s = "(null)";
 			for (const char *p = s; *p; p++) l++;
-			for (; l < width; l++) put(' ', ctx);
-			while (*s) put(*s++, ctx); break; }
+			if (!left) for (; l < width; l++) put(' ', ctx);
+			while (*s) put(*s++, ctx);
+			if (left) for (; l < width; l++) put(' ', ctx);
+			break; }
 		case '%': put('%', ctx); break;
 		default: put('?', ctx); break;
 		}

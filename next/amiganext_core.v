@@ -282,6 +282,9 @@ wire        fdd_led;
 wire  [5:0] joy_l, joy_r;
 wire  [4:0] ext_l, ext_r;
 wire        joy_p7;
+wire [21:0] joy_mask;
+wire [10:0] joy_l11 = {ext_l[4], ext_l[1], ext_l[0], ext_l[3], ext_l[2], joy_l};   // Minimig order, 1 = pressed
+wire [10:0] joy_r11 = {ext_r[4], ext_r[1], ext_r[0], ext_r[3], ext_r[2], joy_r};
 
 minimig minimig
 (
@@ -333,8 +336,8 @@ minimig minimig
 
 	// input: Next left port -> Amiga joystick port, right -> mouse port
 	// [10:6] CD32 pad: play, L (rev), R (fwd), green, yellow (Mega Drive Start/Mode, Y, Z, A, X)
-	._joy1        (~{5'd0, ext_r[4], ext_r[1], ext_r[0], ext_r[3], ext_r[2], joy_r}),
-	._joy2        (~{5'd0, ext_l[4], ext_l[1], ext_l[0], ext_l[3], ext_l[2], joy_l}),
+	._joy1        (~{5'd0, joy_r11 & ~joy_mask[21:11]}),
+	._joy2        (~{5'd0, joy_l11 & ~joy_mask[10:0]}),
 	._joy3        (16'hFFFF),
 	._joy4        (16'hFFFF),
 	.joya1        (16'd0),
@@ -458,7 +461,7 @@ next_joystick joy
 (
 	.clk  (clk_sys),
 	.p1(joy_pins[0]), .p2(joy_pins[1]), .p3(joy_pins[2]), .p4(joy_pins[3]), .p6(joy_pins[4]), .p9(joy_pins[5]),
-	.md_en(cd32_en),
+	.md_en(cd32_en | misc[5]),        // Mega Drive pad scan: CD32 mode, or extra pad buttons mapped to keys
 	.sel  (joy_sel),
 	.p7   (joy_p7),
 	.joy_l(joy_l),
@@ -471,7 +474,7 @@ next_joystick joy
 // joystick pin 7 carries the debug UART, except in CD32 mode where it is
 // the Mega Drive pad select
 wire soc_uart_tx;
-assign uart_tx = cd32_en ? joy_p7 : soc_uart_tx;
+assign uart_tx = (cd32_en | misc[5]) ? joy_p7 : soc_uart_tx;
 
 reg [2:0] btn_s1, btn_s2;
 always @(posedge clk_sys) begin
@@ -529,6 +532,8 @@ host_soc #(.FW_HEX("fw.hex")) soc
 	.cdda_wr        (cdda_wr),
 	.cdda_din       (cdda_din),
 	.cdda_flush     (cdda_flush),
+	.joy_raw        ({joy_r11, joy_l11}),
+	.joy_mask       (joy_mask),
 	.misc           (misc)
 );
 

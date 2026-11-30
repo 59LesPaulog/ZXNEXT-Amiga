@@ -67,8 +67,18 @@ you last picked in the menu.
     as A500 (A500 core) or A1200 (AGA core).
 - Other menu items: insert DF0/DF1, pick DH0/DH1 hard disks, Kickstart,
   chipset (OCS/ECS, plus AGA and CD32 on the AGA core), chip RAM size, extra
-  RAM, CPU (AGA core: 68000 / 68010 / 68020 / 68020 turbo), VGA 31 kHz or
-  15 kHz, HDMI audio, reset. Memory, CPU and chipset changes reset the Amiga.
+  RAM, CPU (AGA core: 68000 / 68010 / 68020 / 68020 turbo), reset.
+- **Options and controls...** page:
+  - **Joysticks**: which Next port is the Amiga's joystick port (port 2).
+    Normally Next port 2 = Amiga port 2 and Next port 1 = the mouse port;
+    swap it to use Next port 1 for the joystick.
+  - VGA 31 kHz / 15 kHz RGB, HDMI audio on/off.
+  - **Buttons as Amiga keys**: each input of the joystick-port stick or pad
+    (directions, fire 1, fire 2, and the Mega Drive pad's A, X, Y, Z, Start)
+    can type an Amiga key instead. Press Enter on the line, then press the key
+    on the PS/2 keyboard or the Next keyboard; Backspace sets it back to
+    joystick. A mapped input is no longer seen as a joystick input. Mapping the
+    pad's extra buttons switches on Mega Drive pad scanning (pin 7). Memory, CPU and chipset changes reset the Amiga.
   Backspace on a drive line removes that disk. Changing a hard disk resets the Amiga.
 - **NMI button** (or a short press of **Reset**): reset the Amiga.
 - **Hold Reset for 2 seconds:** reboot the FPGA back to NextZXOS.
