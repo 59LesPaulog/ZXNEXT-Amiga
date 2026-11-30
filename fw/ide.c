@@ -49,7 +49,7 @@ typedef struct {
 	uint16_t cylinders, heads, spt;
 	uint32_t total_sectors, spb, offset;
 	uint16_t id[256];
-	char     name[160];
+	char     name[PATH_LEN];
 } drive_t;
 
 typedef struct {

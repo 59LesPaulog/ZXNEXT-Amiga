@@ -11,7 +11,7 @@
 #include "ide.h"
 #include "fatfs/ff.h"
 
-#define VERSION "AmigaNext 0.4"
+#define VERSION "AmigaNext 0.5"
 
 static FATFS fs;
 static int sd_mounted;
@@ -30,7 +30,7 @@ static int atoi_(const char *v)
 
 // ------------------------------------------------------------ settings
 // /amiga/amiganext.cfg, plain text lines "key=value"
-static char kick_path[160] = "";
+static char kick_path[PATH_LEN] = "";
 static uint8_t chipset = 0x08;      // CONFIG chipset byte: OCS 0x00, ECS 0x08, AGA 0x10
 static uint8_t chipram = 1;         // 0.5, 1, 1.5, 2 MB
 static uint8_t extram = 1;          // see extram_names
@@ -49,7 +49,7 @@ static const uint8_t cpu_bits[] = { 0x00, 0x01, 0x03 | 0x08, 0x03 | 0x0C };   //
 static const char *chipset_name(void) { return chipset == 0x10 ? "AGA" : chipset ? "ECS" : "OCS"; }
 static uint8_t video15k = 0;
 static uint8_t hdmi_audio = 1;
-static char hd_path[2][160];
+static char hd_path[2][PATH_LEN];
 
 static const char *search_dirs[] = { "/amiga", "/machines/amiga", "" };
 
@@ -58,7 +58,7 @@ static const char *cfg_name(void) { return aga_build ? "/amiga/amiganext_aga.cfg
 
 static void cfg_save(void)
 {
-	FIL f; UINT n; char line[200];
+	FIL f; UINT n; char line[PATH_LEN + 16];
 	f_mkdir("/amiga");
 	if (f_open(&f, cfg_name(), FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
 	snprintf_(line, sizeof(line), "kick=%s\n", kick_path);                f_write(&f, line, strlen(line), &n);
@@ -80,7 +80,7 @@ static void cfg_load(char *df0, char *df1)
 	FIL f; UINT n;
 	df0[0] = df1[0] = 0;
 	if (f_open(&f, cfg_name(), FA_READ) != FR_OK) return;
-	char data[900];
+	char data[5 * PATH_LEN + 300];
 	f_read(&f, data, sizeof(data) - 1, &n);
 	data[n] = 0;
 	f_close(&f);
@@ -91,8 +91,8 @@ static void cfg_load(char *df0, char *df1)
 		if (v) {
 			*v++ = 0;
 			if (!strcmp(l, "kick")) strlcpy_(kick_path, v, sizeof(kick_path));
-			else if (!strcmp(l, "df0")) strlcpy_(df0, v, 160);
-			else if (!strcmp(l, "df1")) strlcpy_(df1, v, 160);
+			else if (!strcmp(l, "df0")) strlcpy_(df0, v, PATH_LEN);
+			else if (!strcmp(l, "df1")) strlcpy_(df1, v, PATH_LEN);
 			else if (!strcmp(l, "chipset")) chipset = atoi_(v);
 			else if (!strcmp(l, "chipram")) chipram = atoi_(v) & 3;
 			else if (!strcmp(l, "extram")) extram = atoi_(v) & 3;
@@ -252,7 +252,7 @@ static int menu_mode, menu_sel, menu_top, file_target;
 static char cur_dir[128] = "/amiga";
 
 #define MAX_FILES 200
-static char file_names[MAX_FILES][40];
+static char file_names[MAX_FILES][FF_MAX_LFN + 1];   // full long names: a cut name can't be opened
 static uint8_t file_isdir[MAX_FILES];
 static int file_count;
 
@@ -281,7 +281,7 @@ static void scan_dir(void)
 		int swap = (file_isdir[b] > file_isdir[a]) ||
 		           (file_isdir[b] == file_isdir[a] && strcasecmp(file_names[b], file_names[a]) < 0);
 		if (!swap) break;
-		char t[40]; strcpy(t, file_names[a]); strcpy(file_names[a], file_names[b]); strcpy(file_names[b], t);
+		char t[FF_MAX_LFN + 1]; strcpy(t, file_names[a]); strcpy(file_names[a], file_names[b]); strcpy(file_names[b], t);
 		uint8_t td = file_isdir[a]; file_isdir[a] = file_isdir[b]; file_isdir[b] = td;
 	}
 }
@@ -417,7 +417,7 @@ static void menu_key(int k)
 				scan_dir();
 			}
 			else {
-				char path[160];
+				char path[PATH_LEN];
 				snprintf_(path, sizeof(path), "%s/%s", cur_dir, file_names[menu_sel]);
 				if (file_target == T_KICK) {
 					strlcpy_(kick_path, path, sizeof(kick_path));
@@ -557,7 +557,7 @@ int main(void)
 	spi_uio_cmd8(UIO_MM2_RST, SPI_RST_CPU | SPI_CPU_HLT);
 	osd_show(0);
 
-	char df0[160], df1[160];
+	char df0[PATH_LEN], df1[PATH_LEN];
 	df0[0] = df1[0] = 0;
 	for (int tries = 0; tries < 3 && !sd_mounted; tries++) {
 		sd_mounted = f_mount(&fs, "", 1) == FR_OK;
@@ -598,6 +598,10 @@ int main(void)
 		spi_w(0);
 		DisableFpga();
 		HandleFDD(c1, c2);
+		// Paula forgets the inserted disks on every Amiga reset (including the
+		// 68k RESET instruction Kickstart runs at boot), so resend each pass, as
+		// Main_MiSTer does
+		UpdateDriveStatus();
 
 		// hard disk requests from Gayle
 		ide_poll();

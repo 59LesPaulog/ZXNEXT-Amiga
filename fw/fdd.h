@@ -19,7 +19,7 @@ typedef struct
 	unsigned char sector_offset;
 	unsigned char track;
 	unsigned char track_prev;
-	char          name[160];
+	char          name[PATH_LEN];
 } adfTYPE;
 
 extern unsigned char drives;
