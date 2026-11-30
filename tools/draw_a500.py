@@ -23,16 +23,16 @@ x0,y0=proj(68,1035); x1,_=proj(1458,1035)
 d.polygon([(x0+3*S,y0+5*S),(x1-3*S,y0+5*S),(x1-8*S,y0+10*S),(x0+8*S,y0+10*S)],fill=(0,0,40))
 rect(68,1035,1458,1062,LIP)
 # rear: comb of ribs along the back edge
-for x in range(130,1430,22): rect(x,185,x+11,245,RIB)
-for x in range(141,1430,22): rect(x,185,x+11,245,BODY)
+for x in range(68,1458,22): rect(x,185,min(x+11,1458),245,RIB)
+for x in range(79,1458,22): rect(x,185,min(x+11,1458),245,BODY)
 # raised section with slats, kept square so the back reads as one block
-rect(120,245,1440,515,BODY)
+rect(68,245,1458,515,BODY)   # same width as the keyboard deck
 for i in range(5):
-    y=272+i*23; rect(160,y,1400,y+11,RIB)   # nine on the real one; five fit here
-    for gx in range(245,930,85): rect(gx,y,gx+12,y+11,BODY)   # the left part is in short lengths
+    y=272+i*23; rect(110,y,1416,y+11,RIB)   # nine on the real one; five fit here
+    for gx in range(195,930,85): rect(gx,y,gx+12,y+11,BODY)   # the left part is in short lengths
 # keyboard deck, with the step down from the raised section
 rect(68,515,1458,1035,BODY)
-rect(100,508,1455,522,STEP)
+rect(68,508,1458,522,STEP)
 # LEDs: power (on) and drive
 rect(1342,600,1388,612,(255,0,0)); rect(1342,624,1388,636,(146,0,0))
 
