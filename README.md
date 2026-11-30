@@ -1,1 +1,366 @@
-# ZXNEXT-Amiga
+# AmigaNext: Amiga cores for the ZX Spectrum Next KS3
+
+AmigaNext turns a ZX Spectrum Next KS3 (board Issue 5) into a Commodore Amiga.
+It is a port of MiSTer's Minimig core. This is version 0.10.
+
+There are two cores; build and install both, side by side.
+
+| Core | CPU | Chipsets | Machines | Best for |
+| --- | --- | --- | --- | --- |
+| A500 core | 68000, cycle exact | OCS, ECS | A500, A500+, A600 | Older games and demos that need exact 68000 timing |
+| AGA core | 68020 (also runs as 68000) | OCS, ECS, AGA, CD32 | A500, A600, A1200, CD32 | A1200 games, WHDLoad, CD32 discs |
+
+Both cores have:
+
+- **Video:** HDMI at 720 x 576, 50 Hz, with sound; VGA at 31 kHz, or 15 kHz RGB for SCART.
+- **Drives:** floppy disks (`.adf`) and hard disks (`.hdf`) from the SD card.
+- **Input:** a PS/2 keyboard and mouse, the Next's own keyboard, and two joystick ports.
+- **Menu:** an on-screen menu for disks, machine type, video and controls.
+
+## What you need
+
+- A ZX Spectrum Next KS3, board Issue 5, with 4 MB of RAM.
+- A Windows PC with AMD Vivado (the free edition covers the Next's XC7A35T FPGA).
+- Your own Kickstart ROMs (none are included).
+- An HDMI or VGA screen.
+- Optional: a PS/2 keyboard and mouse (or a splitter cable for both), Atari-style joysticks, or Mega Drive 3- or 6-button pads.
+
+### SD card layout
+
+| Path | What goes there |
+| --- | --- |
+| `/machines/amiga/core3.bit` + `core.cfg` | The A500 core |
+| `/machines/amigaaga/core3.bit` + `core.cfg` | The AGA core |
+| `/amiga/kick13.rom`, `kick204.rom`, `kick205.rom`, `kick31.rom`, `kick_a1200.rom` | Kickstarts, one per machine (`kick.rom` is the fallback) |
+| `/amiga/kick40060.CD32` + `/amiga/cd32_ext.rom` | The CD32 Kickstart and extended ROM (or a 1 MB `cd32.rom` holding both, extended ROM first) |
+| `/amiga/*.adf` | Floppy disks (subfolders are fine) |
+| `/amiga/*.hdf` | Hard disk images |
+| `/amiga/<any folder>/game.cue` + `.bin` files | CD32 discs, each `.cue` next to its `.bin` files (`.iso` also works) |
+| `/amiga/amiganext.cfg`, `amiganext_aga.cfg` | Settings, written by each core |
+| `/amiga/saves/` | CD32 game saves (created automatically) |
+
+Amiga Forever's encrypted ROMs also work: put its `rom.key` in `/amiga/` too.
+
+## Building the cores (Windows)
+
+Each core takes Vivado roughly 10 to 20 minutes. The menu software comes
+ready-built (`fw/fw.hex`), so Vivado is the only tool you need.
+
+1. Unzip or clone this repository to `C:\amiganext` (so `C:\amiganext\vivado\build.tcl` exists).
+2. Open **Vivado Tcl Shell** from the Start menu.
+3. Type these lines, one at a time:
+
+```
+cd C:/amiganext/vivado
+source build.tcl
+set argv aga; source build.tcl
+```
+
+The second line builds the A500 core, the third the AGA core. A good build
+ends with **0 Critical Warnings** and `AmigaNext: wrote ...`.
+
+| Core | Output file |
+| --- | --- |
+| A500 | `C:\amiganext\vivado\build\amiganext.bit` |
+| AGA | `C:\amiganext\vivado\build_aga\amiganext_aga.bit` |
+
+- Always type the `cd` line first in a new Tcl Shell, or you get `couldn't read file "build.tcl"`.
+- Type the commands in the Tcl Shell itself. `vivado -mode batch ... -tclargs aga` only works in a normal Command Prompt.
+- `vivado\build_windows.bat` builds both cores in one go from a Command Prompt.
+
+## Installing on the Next
+
+An Issue 5 board loads extra cores from files named `core3.bit`.
+
+1. Copy `amiganext.bit` to `/machines/amiga/core3.bit`, and `amiganext_aga.bit` to `/machines/amigaaga/core3.bit`.
+2. In each folder, make a text file `core.cfg` with one line: `name=Amiga A500` or `name=Amiga AGA`.
+3. Copy your Kickstarts and disks into `/amiga/`.
+4. Hold **C** while doing a hard reset, choose the core, and press **Space** to flash it.
+5. Start it from the same menu, or from NextZXOS with `.CORE`.
+
+The menu title shows the version (**AmigaNext 0.10**, plus **AGA** on the AGA
+core). To return to NextZXOS, hold the Next's **Reset** button for 2 seconds.
+
+## The menu
+
+Open it with the Next's **Drive** button, **Extend + Enter** on the Next
+keyboard, or **F12** on a PS/2 keyboard. Cursor keys and Enter to choose, Esc to go back or close.
+
+| Button | What it does |
+| --- | --- |
+| Drive | Opens or closes the menu |
+| NMI, or a short press of Reset | Resets the Amiga |
+| Reset held for 2 seconds | Reboots the Next to NextZXOS |
+
+### Main menu
+
+| Line | What it does |
+| --- | --- |
+| DF0 / DF1 | Pick a floppy (`.adf`). On CD32, the DF1 line becomes **CD:** |
+| DH0 / DH1 | Pick a hard disk (`.hdf`); restarts the Amiga |
+| Machine | A stock Amiga in one go (below) |
+| Kick | Pick a Kickstart by hand |
+| Chipset | OCS, ECS, AGA, CD32 (AGA and CD32 on the AGA core only) |
+| Chip RAM | 512K, 1M, 1.5M, 2M |
+| Extra RAM | none, 512K slow, 1M slow, 1M fast (fast: AGA core) |
+| CPU | AGA core: 68000, 68010, 68020, 68020 turbo |
+| Video options... | Scanlines, HDMI width and position, VGA mode, status boxes |
+| Options and controls... | Joystick port swap, HDMI audio, buttons as keys |
+| Reset Amiga / Exit menu | |
+
+Backspace on a drive line ejects that disk. Settings save themselves.
+
+### Machine presets
+
+One line sets chipset, memory, CPU and Kickstart, then restarts the Amiga.
+Enter or Right picks the next machine, Left the previous one.
+
+| A500 core | AGA core |
+| --- | --- |
+| A500: KS 1.3, 512K chip + 512K slow | A500: 68000, KS 1.3 |
+| A500+: KS 2.04, 1 MB chip | A600: 68000, KS 2.05 |
+| A600: KS 2.05, 1 MB chip | A1200: 2 MB chip |
+| A500 expanded: 1 MB chip + 1 MB slow | A1200 + 1 MB fast RAM |
+| Custom | CD32 |
+| | Custom |
+
+Changing Kickstart, chipset, RAM or CPU by hand switches to **Custom**, which
+keeps exactly what you set. A new SD card starts as an A500 (A500 core) or an
+A1200 (AGA core).
+
+## Floppies, hard disks and Kickstarts
+
+**Floppies.** Pick an `.adf` on DF0 or DF1 and it boots straight away; swap
+disks mid-game the same way. Long file names work, up to 128 characters.
+Disks are writable unless the file is read-only on the card.
+
+**Hard disks.** Pick an `.hdf` on DH0 or DH1, which restarts the Amiga. RDB
+images and plain partition images both work, up to about 2 GB.
+
+- Hard disks need Kickstart 2.0 or later; 3.1 is the usual choice. 1.3 cannot boot from them.
+- For WHDLoad games, build the hard disk image on a PC (for example with WinUAE):
+  install Workbench and WHDLoad, unpack the `.lha` archives onto it, then copy the `.hdf` to `/amiga/`.
+
+**Kickstarts.** The Machine presets find Kickstarts by these names in `/amiga/` (or `/machines/amiga/`):
+
+| Machine | Names tried, in order |
+| --- | --- |
+| A500 | `kick13.rom`, `kick34005.rom`, `kick.rom` |
+| A500+ | `kick204.rom`, `kick37175.rom`, `kick20.rom`, `kick.rom` |
+| A600 | `kick205.rom`, `kick37350.rom`, `kick31.rom`, `kick.rom` |
+| A1200 | `kick_a1200.rom`, `kick31.rom`, `kick40068.rom`, `kick.rom` |
+| CD32 | `cd32.rom` (1 MB), or `kick40060.CD32` plus `cd32_ext.rom` |
+
+You can also pick any `.rom` on the **Kick** line, which makes the machine
+Custom. 256 KB, 512 KB and 1 MB ROMs work, and so does the A1000 boot ROM.
+
+## CD32 (AGA core)
+
+CD32 mode works like a real CD32: AGA chipset, 2 MB of chip RAM, no extra
+memory, and the CD32's Akiko chip with its CD drive.
+
+1. Put the CD32 ROMs in `/amiga/`: `kick40060.CD32` and `cd32_ext.rom` (the extended ROM, renamed), or one 1 MB `cd32.rom`.
+2. Copy each game's `.cue` and all its `.bin` files into one folder under `/amiga/`.
+3. In the menu, choose **Machine: CD32**.
+4. On the **CD:** line, pick the game's `.cue`.
+5. Wait about 10 seconds: like a real CD32, the drive "spins up", then the CD32 animation plays and the game loads.
+
+**CHD images** can't be played directly (the Next's menu CPU is too slow to
+unpack them). Convert them on a PC with MAME's `chdman`: put
+`tools\chd2cue.bat` next to `chdman.exe` and your `.chd` files and run it, or
+drag `.chd` files onto it. One game by hand:
+
+```
+chdman extractcd -i game.chd -o game.cue
+```
+
+**Saves.** Each game's CD32 save memory goes in `/amiga/saves/`, written a few
+seconds after a game saves, and when you open the menu.
+
+**Controller.** Plug a Mega Drive 6-button pad (or a 2-button joystick) into
+the Amiga joystick port (Next port 2 by default).
+
+| CD32 pad | Mega Drive pad | 2-button joystick |
+| --- | --- | --- |
+| Red | B | Fire 1 |
+| Blue | C | Fire 2 |
+| Green | A | |
+| Yellow | X | |
+| Left shoulder | Y | |
+| Right shoulder | Z | |
+| Play | Start or Mode | |
+
+CD music plays through HDMI and the Next's audio out, mixed with the Amiga's sound.
+
+## Video options
+
+HDMI is always 720 x 576 at 50 Hz. The KS3 has no memory free for a frame
+buffer, so there is no 720p or 1080p scaling (which also keeps the delay to a few lines).
+
+| Option | Choices | Notes |
+| --- | --- | --- |
+| Scanlines | off, light (25%), medium (50%), dark (75%) | On HDMI and 31 kHz VGA; the menu itself is never dimmed |
+| HDMI width | 720 px, sharp; fit all 754 px | Sharp shows 720 of the Amiga's 754 pixels 1:1. Fit squeezes in the whole width, but fine hires detail can lose a column here and there |
+| HDMI position | -17 to +17 | Sharp mode only: moves which 720 pixels you see. Enter re-centres |
+| VGA | 31 kHz; 15 kHz RGB | 15 kHz is for a SCART TV or arcade monitor (composite sync on the VGA HSYNC pin) |
+| Status boxes | on, off | The coloured boxes at the top left (see Troubleshooting) |
+
+**HDMI audio** is on the Options page. Turning it off sends plain DVI, which some displays accept more readily.
+
+## Controls
+
+**Next keyboard.** Letters, digits, Space and Enter work as labelled, plus:
+
+| Next key | Amiga key |
+| --- | --- |
+| Caps Shift | Shift |
+| Symbol Shift | Ctrl |
+| Graph | Alt |
+| True Video / Inv Video | Left / right Amiga |
+| Break | Esc |
+| Edit | Help |
+| Delete | Backspace |
+| Extend + 1 to 0 | F1 to F10 |
+| Extend + Enter | Opens the menu |
+
+**PS/2 keyboard.** Standard layout. F11 or Insert = Help, the Windows keys = Amiga keys, F12 = menu.
+
+**PS/2 mouse.** Plug it straight into the Next's PS/2 socket, or use a
+keyboard/mouse splitter cable. It's found at start-up and when plugged in
+later, and works as the Amiga mouse in port 1.
+
+**Joysticks.** Atari-style 1- and 2-button joysticks and Mega Drive pads work.
+
+- Next port 2 is the Amiga's joystick port (port 2). Next port 1 is the mouse port (port 1).
+- Nearly every game reads the joystick port only, so plug your stick into Next port 2.
+- To use Next port 1 for the joystick instead, set **Joysticks** on the Options page to "Next 1 = Amiga 2".
+- In the mouse port, pressing fire switches the port to the joystick; a mouse click switches it back.
+
+**Buttons as Amiga keys.** On the Options page, any control of the
+joystick-port stick or pad (the four directions, fire 1 and 2, and a Mega
+Drive pad's A, X, Y, Z and Start) can type an Amiga key instead.
+
+1. Open **Options and controls...** and move to the control, for example **Fire 2 (C)**.
+2. Press Enter. The line shows "press a key".
+3. Press the Amiga key you want, on either keyboard.
+4. Backspace on a line sets it back to joystick.
+
+A control that types a key is no longer seen as joystick input. Mappings are
+saved and apply to the joystick port only.
+
+## Troubleshooting
+
+**Status boxes.** Ten small boxes at the top left show the core's health. They
+are on until the menu software starts, then follow the **Status boxes** video option.
+
+| Box | Meaning |
+| --- | --- |
+| 1 | Blinks blue and white once a second: the core and video are running |
+| 2 to 9 | A start-up code in binary (green = 1, grey = 0) |
+| 10 | Red: the menu CPU has crashed |
+
+| Start-up code | Meaning |
+| --- | --- |
+| 0x01 | Menu software started |
+| 0x02 / 0x42 | SD card mounted / not found |
+| 0x05 / 0x45 | Kickstart found / not found |
+| 0x80 and up (box 2 green) | Running normally |
+
+| Problem | What to try |
+| --- | --- |
+| No picture at all | Check the status boxes appear; try VGA; try another HDMI screen |
+| No sound over HDMI | HDMI audio must be on (Options page); check the screen plays HDMI sound; the Next's audio jack always has sound |
+| "Put kick.rom in /amiga/" | Copy a Kickstart to `/amiga/`, or pick one on the **Kick** line |
+| Floppy doesn't boot | Check the name ends in `.adf` and the menu shows it on DF0 |
+| Joystick does nothing | Use Next port 2, or swap ports on the Options page |
+| CD32 stays on the animation | Check the extended ROM is there (`cd32_ext.rom`) and the CD: line shows a `.cue` |
+| Build stops at "couldn't read file" | Type `cd C:/amiganext/vivado` first in the Tcl Shell |
+
+## Limits and coming soon
+
+- **CPU:** the AGA core's 68020 isn't cycle exact; use the A500 core for timing-sensitive demos and games.
+- **Memory:** 4 MB in total: at most 2 MB chip + 1 MB fast (A1200), or 1 MB chip + 1 MB slow (A500 core).
+- **HDMI:** 576p only, with no scaling to 720p or 1080p.
+- **CD images:** CHD isn't supported directly; convert to `.cue`/`.bin`.
+- **Archives:** `.lha` files must be unpacked onto a hard disk image on a PC.
+- **CD32 FMV:** needs the SD card to keep up with double-speed CD (300 KB/s); if FMV stutters, try a faster SD card or CPU: 68020 turbo.
+
+Coming soon:
+
+- [ ] Raspberry Pi accelerator: the Next's Pi (a Pi Zero 2 W or newer) as the Amiga's CPU, PiStorm/Emu68 style.
+- [ ] CHD CD images unpacked on the fly by the Pi.
+
+# For developers
+
+## Simulation (Linux)
+
+```
+sim/build.sh                     # A500 core: verilator (pip install verilator), clang, g++
+AGA=1 sim/build.sh               # AGA core: also pip install pyghdl (TG68K VHDL -> Verilog)
+sim/hdmi_test.sh                 # 576p HDMI output at the real clock ratio
+HDMI_DEFS=-DHDMI_FIT sim/hdmi_test.sh
+sim/cd32_test.sh game.cue        # CD32: Akiko commands and sector DMA from a CD image
+```
+
+`sim/build.sh` builds the firmware and a small 68000 test ROM, makes a FAT32
+SD image with a test `.adf` and `.hdf`, then simulates the core booting. It
+checks chip, slow and fast RAM, a floppy track through disk DMA, a hard disk
+sector through Gayle IDE, every 4-word AGA chip read, Paula audio, the PS/2
+mouse, joystick buttons mapped to keys, and decodes the HDMI stream like a TV
+(TMDS/TERC4, packet ECC, audio clock regeneration, every pixel).
+
+To rebuild the firmware (`fw/`), you need clang and ld.lld: `make -C fw`, then
+copy `fw/build/fw.hex` to `fw/fw.hex`.
+
+## How it is put together
+
+```
+rtl/minimig/   MiSTer Minimig chipset (MiSTeX's Vivado fixes; Akiko interrupt added)
+rtl/fx68k/     fx68k 68000 core (A500 core)
+rtl/tg68k/     TG68K 68000/68020 core, VHDL (AGA core)
+rtl/cd32/      MiSTer Minimig-AGA's native Akiko, its host bridge, NVRAM, CD audio FIFO
+next/          Next-specific parts written for this port:
+  amiganext_top.v   board pins, clocks, HDMI, reboot-to-Next
+  amiganext_core.v  CPU + chipset + memory + video + control CPU
+  sram_ctrl.v       4 MB async SRAM in place of MiSTer's SDRAM controller
+  cpu68k.v          fx68k on the chip bus (A500 core)
+  cpu_tg68k.v       TG68K 68020, fast RAM, turbo, Akiko registers (AGA core)
+  cd32.v            Akiko + CD audio + Akiko DMA on the SRAM CPU port
+  host_soc.v        PicoRV32 control CPU (replaces MiSTer's ARM), SD burst reads
+  linedoubler.v     15 kHz to 31 kHz, plus scanlines in amiganext_core.v
+  hdmi_576p.v       720x576p50 HDMI from its own PLL, line buffer, Next-style serialiser
+  hdmi/hdmi_tx.sv   HDMI transmitter with audio (packets from hdl-util/hdmi)
+  host_ide.v        Gayle IDE registers on the control CPU's host port
+  next_io.v         membrane keyboard, joysticks and Mega Drive pads, PS/2, sigma-delta audio
+  osd.v             MiSTer's OSD
+fw/            control CPU firmware: SD card + FatFs, Kickstart loading, ADF
+               floppy and HDF hard disk emulation (from Main_MiSTer), CD images
+               and the CD32 drive model (from Main_MiSTer akiko_cd32.cpp), OSD
+               menu, keyboard, mouse and joystick handling
+vivado/        build script and KS3 Issue 5 constraints
+sim/           Verilator testbenches, SD card model, 68000 test ROMs
+tools/         lint, TG68K VHDL to Verilog, chd2cue.bat
+```
+
+On MiSTer an ARM Linux program loads the Kickstart, encodes floppy tracks,
+emulates the CD32 drive and drives the OSD. The Next has no such processor,
+so a PicoRV32 RISC-V CPU in the FPGA runs firmware that does those jobs over
+the same host port.
+
+Memory map in the 4 MB SRAM: chip RAM 0-2 MB, Kickstart 2-3 MB (a 1 MB ROM
+fills it; a 512 KB ROM is mirrored at $E0), slow or fast RAM 3-4 MB. The SRAM
+controller runs at 113.5 MHz with MiSTer's 16-step cycle: a 4-word chip read
+(AGA) and a CPU slot (fast RAM, turbo, Akiko DMA) each 7 MHz cycle.
+
+## Licences
+
+Minimig, fx68k, TG68K, Akiko, the OSD, the floppy, IDE and CD32 drive code and this port are GPL-3.0
+(see `LICENSE`). The HDMI packet modules in `next/hdmi/` are MIT (hdl-util/hdmi,
+Sameer Puri, `next/hdmi/LICENSE-MIT`). PicoRV32 is ISC, FatFs uses its own BSD-style licence
+(`fw/fatfs/LICENSE.txt`). The board pin locations were taken from the ZX Spectrum
+Next project's Issue 5 constraints (GPL-3.0). No Kickstart ROMs are included.
+
+Credits: Minimig by Dennis van Weeren, Jakub Bednarski, Tobias Gubener, Rok
+Krajnc, A.M. Robinson and others; MiSTer port by Alexey Melnikov (Sorgelig);
+fx68k by Jorge Cwik; native CD32 Akiko and drive model from MiSTer's Minimig-AGA and Main_MiSTer; TG68K by Tobias Gubener; MiSTeX Vivado fixes by the MiSTeX developers; PicoRV32
+by Claire Wolf; FatFs by ChaN; HDMI packets by Sameer Puri (hdl-util).

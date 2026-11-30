@@ -1,0 +1,23 @@
+# The SRAM controller (clk_114) acts on the clk_sys signals it samples
+# (chip bus, CPU port) two clk_114 periods after clk_sys changes them: its
+# state 0 starts one clk_114 after it sees c1 rise.  Same relaxation as
+# MiSTer's Minimig.sdc.  The c1 sampler itself keeps the single-cycle check.
+set clk_sys [get_clocks -of_objects [get_pins clocks/mmcm/CLKOUT1]]
+set sram_regs [get_cells -hier -filter {NAME =~ core/sram/* && IS_SEQUENTIAL && NAME !~ core/sram/c1_d*}]
+set_multicycle_path -setup 2 -from $clk_sys -to $sram_regs
+set_multicycle_path -hold  1 -from $clk_sys -to $sram_regs
+# configuration registers only change while the Amiga is held in reset
+set_false_path -from [get_cells -hier -filter {NAME =~ core/minimig/USERIO1/cpu_config*}]
+set_false_path -from [get_cells -hier -filter {NAME =~ core/minimig/USERIO1/ide_config*}]
+set_false_path -from [get_cells -hier -filter {NAME =~ core/minimig/USERIO1/bootrom*}]
+# asynchronous inputs and slow outputs
+set_false_path -from [get_ports {btn_* joyp* keyb_col_i* ps2_* sd_miso_i}]
+set_false_path -to   [get_ports {keyb_row_o* joysel_o joyp7_o audio* rgb_* hsync_o vsync_o vgaclk* ps2_* sd_* esp_* bus_int_n_o flash_cs_n_o}]
+set_false_path -to   [get_ports {ram_*}]
+set_false_path -from [get_ports {ram_data_io*}]
+
+# HDMI runs from its own PLL (27/135 MHz). Crossings from clk_sys are a
+# line buffer and toggle synchronisers, so the two domains are asynchronous.
+set_clock_groups -asynchronous \
+  -group [get_clocks -of_objects [get_pins clocks/mmcm/CLKOUT*]] \
+  -group [get_clocks -of_objects [get_pins clocks/pll/CLKOUT*]]

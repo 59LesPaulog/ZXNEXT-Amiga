@@ -1,0 +1,10 @@
+build/
+fw/build/
+sim/build/
+vivado/build/
+vivado/.Xil/
+*.jou
+*.log
+tools/lint/stat.txt
+vivado/build_aga/
+fw/build_sim/
