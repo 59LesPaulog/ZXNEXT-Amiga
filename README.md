@@ -73,8 +73,7 @@ ends with **0 Critical Warnings** and `AmigaNext: wrote ...`.
 An Issue 5 board loads extra cores from files named `core3.bit`.
 
 1. Copy `amiganext.bit` to `/machines/amiga/core3.bit`, and `amiganext_aga.bit` to `/machines/amigaaga/core3.bit`.
-2. In each folder, make a text file `core.cfg` with one line: `name=Amiga A500` or `name=Amiga AGA`.
-   For a picture on the cores screen, copy `assets/amiga_core.nxi` to `/machines/amiga/core.nxi` and `assets/amigaaga_core.nxi` to `/machines/amigaaga/core.nxi` (the cores screen shows pictures from the 26.11 system update on).
+2. Copy the `core.cfg` and `core.nxi` from `sdcard/machines/amiga/` and `sdcard/machines/amigaaga/` into the same folders on the card. `core.cfg` names the core and gives the maker, year and author; `core.nxi` is its picture. The "Select Core" screen of the 26.11 firmware shows both; older firmware shows only the name.
 3. Copy your Kickstarts and disks into `/amiga/`.
 4. Hold **C** while doing a hard reset, choose the core, and press **Space** to flash it.
 5. Start it from the same menu, or from NextZXOS with `.CORE`.
