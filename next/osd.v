@@ -46,6 +46,16 @@ reg [21:0] osd_w;
 
 reg  [1:0] rot = 0;
 
+// AmigaNext: colours per text line (16 lines).  Command 0x60 then 48 bytes:
+// 16 text colours, 16 background colours (both RRRGGGBB), then 16 flag
+// bytes (bit 0: solid background, else see-through).
+reg  [7:0] line_fg[0:15];
+reg  [7:0] line_bg[0:15];
+reg [15:0] line_solid;
+integer li;
+initial for (li = 0; li < 16; li = li + 1) begin line_fg[li] = 8'hFF; line_bg[li] = 8'h02; end
+initial line_solid = 16'd0;
+
 always@(posedge clk_sys) begin : vfix_blk1
 	reg [12:0] bcnt;
 	reg  [7:0] cmd;
@@ -93,6 +103,15 @@ always@(posedge clk_sys) begin : vfix_blk1
 				// command 0x20: OSDCMDWRITE
 				if(cmd[7:5] == 'b001) osd_buffer[bcnt] <= io_din[7:0];
 
+				// command 0x60: line colours
+				if(cmd[7:4] == 6 && bcnt < 48) begin
+					case (bcnt[5:4])
+						2'd0: line_fg[bcnt[3:0]] <= io_din[7:0];
+						2'd1: line_bg[bcnt[3:0]] <= io_din[7:0];
+						default: line_solid[bcnt[3:0]] <= io_din[0];
+					endcase
+				end
+
 				bcnt <= bcnt + 1'd1;
 			end
 		end
@@ -122,6 +141,9 @@ end
 
 reg  [2:0] osd_de;
 reg        osd_pixel;
+reg  [3:0] osd_line;
+reg  [7:0] pix_fg, pix_bg;
+reg        pix_solid;
 reg [21:0] v_cnt;
 reg        v_cnt_h, v_cnt_1, v_cnt_2, v_cnt_3, v_cnt_4;
 reg [21:0] v_osd_start_h, v_osd_start_1, v_osd_start_2, v_osd_start_3, v_osd_start_4, v_osd_start_5;
@@ -249,13 +271,20 @@ always @(posedge clk_video) begin : vfix_blk3
 		end
 
 		osd_byte  <= osd_buffer[rot[0] ? ({osd_hcnt2[6:3], osd_vcnt[7:0]} ^ { {4{~rot[1]}}, {8{rot[1]}} }) : {osd_vcnt[7:3], osd_hcnt[7:0]}];
+		osd_line  <= osd_vcnt[6:3];
 		osd_pixel <= osd_byte[rot[0] ? ((osd_hcnt2[2:0]-1'd1) ^ {3{~rot[1]}}) : osd_vcnt[2:0]];
+		pix_fg    <= line_fg[osd_line];
+		pix_bg    <= line_bg[osd_line];
+		pix_solid <= line_solid[osd_line];
 		osd_de[2:1] <= osd_de[1:0];
 	end
 end
 
 reg [23:0] rdout;
 assign dout = rdout;
+
+wire [23:0] fg24 = {pix_fg[7:5], pix_fg[7:5], pix_fg[7:6], pix_fg[4:2], pix_fg[4:2], pix_fg[4:3], {4{pix_fg[1:0]}}};
+wire [23:0] bg24 = {pix_bg[7:5], pix_bg[7:5], pix_bg[7:6], pix_bg[4:2], pix_bg[4:2], pix_bg[4:3], {4{pix_bg[1:0]}}};
 
 always @(posedge clk_video) begin : vfix_blk4
 	reg [23:0] ordout1, nrdout1, rdout2, rdout3;
@@ -265,9 +294,11 @@ always @(posedge clk_video) begin : vfix_blk4
 	reg hs1,hs2,hs3;
 
 	nrdout1 <= din;
-	ordout1 <= {{osd_pixel, osd_pixel, OSD_COLOR[2], din[23:19]},// 23:16
-	            {osd_pixel, osd_pixel, OSD_COLOR[1], din[15:11]},// 15:8
-	            {osd_pixel, osd_pixel, OSD_COLOR[0], din[7:3]}}; //  7:0
+	// text: the line's colour; background: the line's colour, solid, or
+	// half of it over a quarter of the picture
+	ordout1 <= osd_pixel ? fg24 : pix_solid ? bg24 :
+	           {1'b0, bg24[23:17], 1'b0, bg24[15:9], 1'b0, bg24[7:1]} +
+	           {2'b0, din[23:18], 2'b0, din[15:10], 2'b0, din[7:2]};
 
 	osd_mux <= ~osd_de[2];
 	rdout2  <= osd_mux ? nrdout1 : ordout1;

@@ -10,6 +10,10 @@
 # fw/build/fw.hex committed in the repository.
 
 set start_dir [pwd]
+# start from nothing: in the Tcl Shell, sources and defines from the previous
+# build stay in memory, so an A500 build after an AGA one came out as AGA
+catch {close_design -quiet}
+catch {close_project -quiet}
 set part xc7a35tcsg324-2
 set aga  [expr {[llength $argv] > 0 && [lindex $argv 0] eq "aga"}]
 set name [expr {$aga ? "amiganext_aga" : "amiganext"}]
@@ -56,11 +60,14 @@ read_verilog -sv [glob $root/next/hdmi/*.sv]
 
 # ROM/RAM images read with $readmem*: fx68k microcode and the firmware
 foreach f [list $root/rtl/fx68k/microrom.mem $root/rtl/fx68k/nanorom.mem] { file copy -force $f $out/ }
-if {[file exists $root/fw/build/fw.hex]} {
-	file copy -force $root/fw/build/fw.hex $out/fw.hex
-} else {
-	file copy -force $root/fw/fw.hex $out/fw.hex
+# the newer of a local firmware build and the committed one, so an old
+# fw/build/fw.hex can't hide an updated fw/fw.hex
+set fwhex $root/fw/fw.hex
+if {[file exists $root/fw/build/fw.hex] && [file mtime $root/fw/build/fw.hex] > [file mtime $fwhex]} {
+	set fwhex $root/fw/build/fw.hex
 }
+puts "firmware: $fwhex"
+file copy -force $fwhex $out/fw.hex
 read_mem [list $out/microrom.mem $out/nanorom.mem $out/fw.hex]
 
 read_xdc $root/vivado/amiganext_ks3.xdc
@@ -72,6 +79,7 @@ cd $out
 set synth_args [list -top amiganext_top -part $part -include_dirs [list $root/rtl/minimig $root/rtl/fx68k] \
 	-flatten_hierarchy rebuilt -directive Default]
 if {[llength $defines]} { lappend synth_args -verilog_define {*}$defines }
+set_property -quiet verilog_define $defines [current_fileset]
 synth_design {*}$synth_args
 write_checkpoint -force $out/post_synth.dcp
 report_utilization -file $out/utilization_synth.rpt
@@ -93,7 +101,8 @@ if {$wns < 0} { puts "WARNING: timing not met, see build/timing.rpt" }
 # ---- bitstream
 set_property BITSTREAM.GENERAL.COMPRESS TRUE [current_design]
 write_bitstream -force $out/$name.bit
-puts "AmigaNext: wrote $out/$name.bit"
+puts "AmigaNext: wrote $out/$name.bit ([expr {$aga ? {AGA core} : {A500 core}}])"
+close_design -quiet
 
 # back to where we started, so the Tcl Shell can run the next build
 cd $start_dir

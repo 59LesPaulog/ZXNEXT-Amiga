@@ -7,13 +7,14 @@
 #include "spi.h"
 #include "fdd.h"
 #include "osd.h"
+#include "icons.h"
 #include "input.h"
 #include "ide.h"
 #include "fatfs/ff.h"
 #include "cdimg.h"
 #include "cd32.h"
 
-#define VERSION "AmigaNext 0.11"
+#define VERSION "AmigaNext 0.12"
 
 static FATFS fs;
 static int sd_mounted;
@@ -74,16 +75,16 @@ typedef struct {
 } preset_t;
 
 static const preset_t presets_ocs[] = {
-	{ "a500",  "A500 (KS 1.3, 1 MB)",  0x00, 0, 1, 0, 0, { "kick13.rom", "kick34005.rom", "kick.rom", 0 } },
-	{ "a500p", "A500+ (KS 2.04, 1 MB)", 0x08, 1, 0, 0, 0, { "kick204.rom", "kick37175.rom", "kick20.rom", "kick.rom" } },
-	{ "a600",  "A600 (KS 2.05, 1 MB)",  0x08, 1, 0, 0, 0, { "kick205.rom", "kick37350.rom", "kick31.rom", "kick.rom" } },
-	{ "a500x", "A500 expanded (2 MB)",  0x08, 1, 2, 0, 0, { "kick13.rom", "kick204.rom", "kick.rom", 0 } },
+	{ "a500",  "A500 (1.3, 1 MB)",  0x00, 0, 1, 0, 0, { "kick13.rom", "kick34005.rom", "kick.rom", 0 } },
+	{ "a500p", "A500+ (2.04, 1 MB)", 0x08, 1, 0, 0, 0, { "kick204.rom", "kick37175.rom", "kick20.rom", "kick.rom" } },
+	{ "a600",  "A600 (2.05, 1 MB)",  0x08, 1, 0, 0, 0, { "kick205.rom", "kick37350.rom", "kick31.rom", "kick.rom" } },
+	{ "a500x", "A500 + 1 MB (2 MB)",  0x08, 1, 2, 0, 0, { "kick13.rom", "kick204.rom", "kick.rom", 0 } },
 };
 static const preset_t presets_aga[] = {
-	{ "a500",   "A500 (68000, KS 1.3)",  0x00, 0, 1, 0, 0, { "kick13.rom", "kick34005.rom", "kick.rom", 0 } },
-	{ "a600",   "A600 (68000, KS 2.05)", 0x08, 1, 0, 0, 0, { "kick205.rom", "kick37350.rom", "kick31.rom", "kick.rom" } },
+	{ "a500",   "A500 (1.3, 1 MB)",  0x00, 0, 1, 0, 0, { "kick13.rom", "kick34005.rom", "kick.rom", 0 } },
+	{ "a600",   "A600 (2.05, 1 MB)", 0x08, 1, 0, 0, 0, { "kick205.rom", "kick37350.rom", "kick31.rom", "kick.rom" } },
 	{ "a1200",  "A1200 (2 MB)",          0x10, 3, 0, 2, 0, { "kick_a1200.rom", "kick31.rom", "kick40068.rom", "kick.rom" } },
-	{ "a1200f", "A1200 + 1 MB fast RAM", 0x10, 3, 3, 2, 0, { "kick_a1200.rom", "kick31.rom", "kick40068.rom", "kick.rom" } },
+	{ "a1200f", "A1200 + 1 MB fast", 0x10, 3, 3, 2, 0, { "kick_a1200.rom", "kick31.rom", "kick40068.rom", "kick.rom" } },
 	{ "cd32",   "CD32",                  0x10, 3, 0, 2, 1, { 0, 0, 0, 0 } },
 };
 static const preset_t *presets;
@@ -450,83 +451,121 @@ static const char *const scan_names[4] = { "off", "light (25%)", "medium (50%)",
 static const char *const ji_names[JI_COUNT] = { "Right", "Left", "Down", "Up", "Fire 1 (B)", "Fire 2 (C)", "Pad X", "Pad A", "Pad Z", "Pad Y", "Pad Start" };
 static int capture_item = -1;
 
-static void draw_menu(void)
+// title bar: the page name on the left, the core on the right
+static void draw_title(const char *page)
 {
 	char line[40];
+	const char *core = cd32 ? "CD32" : aga_build ? "AGA" : "A500";
+	if (page) snprintf_(line, sizeof(line), " %s", page);
+	else snprintf_(line, sizeof(line), " " VERSION);
+	int n = strlen(line), c = strlen(core);
+	while (n < OSD_COLS - c - 1) line[n++] = ' ';
+	strlcpy_(line + n, core, sizeof(line) - n);
+	osd_print(0, line, 0);
+	osd_style(0, ST_TITLE);
+}
+
+static void draw_footer(const char *text, int warn)
+{
+	char line[40];
+	snprintf_(line, sizeof(line), " %s", text);
+	osd_print(15, line, 0);
+	osd_style(15, warn ? ST_WARN : ST_FOOT);
+}
+
+static void draw_menu(void)
+{
+	char v[40];
 	osd_clear();
 	if (menu_mode == M_MAIN) {
-		osd_print(0, aga_build ? "    " VERSION " AGA" : "      " VERSION, 0);
-		char it[MAIN_ITEMS][34];
-		snprintf_(it[MI_DF0], 34, "DF0: %s", df[0].status ? basename_(df[0].name) : "*empty*");
-		if (cd32) snprintf_(it[MI_DF1], 34, "CD:  %s", cd_path[0] ? basename_(cd_path) : "*empty*");
-		else      snprintf_(it[MI_DF1], 34, "DF1: %s", df[1].status ? basename_(df[1].name) : "*empty*");
-		snprintf_(it[MI_HD0], 34, "DH0: %s", ide_present(0) ? basename_(ide_name(0)) : "*none*");
-		snprintf_(it[MI_HD1], 34, "DH1: %s", ide_present(1) ? basename_(ide_name(1)) : "*none*");
-		snprintf_(it[MI_MACHINE], 34, "Machine: %s", machine_name());
-		const char *kp = cd32 ? cd32_kick : kick_path;
-		snprintf_(it[MI_KICK], 34, "Kick: %s", kp[0] ? basename_(kp) : "*none*");
-		snprintf_(it[MI_CHIP], 34, "Chipset: %s", chipset_name());
-		snprintf_(it[MI_CHIPRAM], 34, "Chip RAM: %s", chipram_names[chipram]);
-		snprintf_(it[MI_EXTRAM], 34, "Extra RAM: %s", extram_names[extram]);
-		snprintf_(it[MI_CPU], 34, "CPU: %s", aga_build ? cpu_names[cputype] : "68000 (cycle exact)");
-		snprintf_(it[MI_VIDEO], 34, "Video options...");
-		snprintf_(it[MI_OPTS], 34, "Options and controls...");
-		snprintf_(it[MI_RESET], 34, "Reset Amiga");
-		snprintf_(it[MI_EXIT], 34, "Exit menu");
+		draw_title(0);
 		for (int i = 0; i < MAIN_ITEMS; i++) {
-			snprintf_(line, sizeof(line), " %s", it[i]);
-			osd_print(1 + i, line, i == menu_sel);
+			int sel = i == menu_sel, l = 1 + i;
+			switch (i) {
+			case MI_DF0: osd_item(l, IC_FLOPPY, "DF0", df[0].status ? basename_(df[0].name) : "empty", sel, 0); break;
+			case MI_DF1:
+				if (cd32) osd_item(l, IC_CD, "CD", cd_path[0] ? basename_(cd_path) : "empty", sel, 0);
+				else      osd_item(l, IC_FLOPPY, "DF1", df[1].status ? basename_(df[1].name) : "empty", sel, 0);
+				break;
+			case MI_HD0: osd_item(l, IC_HDD, "DH0", ide_present(0) ? basename_(ide_name(0)) : "none", sel, 0); break;
+			case MI_HD1: osd_item(l, IC_HDD, "DH1", ide_present(1) ? basename_(ide_name(1)) : "none", sel, 0); break;
+			case MI_MACHINE: osd_item(l, IC_MACHINE, "Machine", machine_name(), sel, 1); break;
+			case MI_KICK: {
+				const char *kp = cd32 ? cd32_kick : kick_path;
+				osd_item(l, IC_KICK, "Kickstart", kp[0] ? basename_(kp) : "none", sel, 0);
+				break; }
+			case MI_CHIP:    osd_item(l, IC_CHIPSET, "Chipset", chipset_name(), sel, 1); break;
+			case MI_CHIPRAM: osd_item(l, IC_RAM, "Chip RAM", chipram_names[chipram], sel, 1); break;
+			case MI_EXTRAM:  osd_item(l, IC_RAM, "Extra RAM", extram_names[extram], sel, 1); break;
+			case MI_CPU:     osd_item(l, IC_CPU, "CPU", aga_build ? cpu_names[cputype] : "68000 exact", sel, aga_build); break;
+			case MI_VIDEO:   osd_item(l, IC_VIDEO, "Video", "\x1f", sel, 0); break;
+			case MI_OPTS:    osd_item(l, IC_JOYSTICK, "Controls and audio", "\x1f", sel, 0); break;
+			case MI_RESET:   osd_item(l, IC_RESET, "Reset Amiga", 0, sel, 0); break;
+			case MI_EXIT:    osd_item(l, IC_EXIT, "Exit menu", 0, sel, 0); break;
+			}
 		}
-		if (menu_sel <= MI_HD1) osd_print(15, cd32 && menu_sel == MI_DF1 ? " Enter: choose CD  Del: eject" : " Enter: choose  Del: eject", 0);
-		else osd_print(15, " Drive btn or Ext+Enter = menu", 0);
-		if (!sd_mounted) osd_print(15, " ** No SD card / FAT32 **", 1);
-		else if (cd32 && !cd32_kick[0]) osd_print(15, " Put cd32.rom in /amiga/", 1);
-		else if (!cd32 && !kick_path[0]) osd_print(15, " Put kick.rom in /amiga/", 1);
+		// group the lines: drives, machine, pages, actions
+		osd_rule(1 + MI_HD1); osd_rule(1 + MI_CPU); osd_rule(1 + MI_OPTS);
+		if (!sd_mounted) draw_footer("No SD card / FAT32", 1);
+		else if (cd32 && !cd32_kick[0]) draw_footer("Put cd32.rom in /amiga/", 1);
+		else if (!cd32 && !kick_path[0]) draw_footer("Put kick.rom in /amiga/", 1);
+		else if (menu_sel <= MI_HD1) draw_footer(cd32 && menu_sel == MI_DF1 ? "Enter choose CD   Del eject" : "Enter choose   Del eject", 0);
+		else if (menu_sel >= MI_MACHINE && menu_sel <= MI_CPU && menu_sel != MI_KICK) draw_footer("\x1e \x1f change   Esc close", 0);
+		else draw_footer("Enter select   Esc close", 0);
 	}
 	else if (menu_mode == M_VIDEO) {
-		osd_print(0, "      Video options", 0);
+		draw_title("Video");
 		for (int i = 0; i < VID_ITEMS; i++) {
-			char t[34];
+			int sel = i == menu_sel, l = 1 + i;
 			switch (i) {
-			case VI_SCAN:  snprintf_(t, 34, "Scanlines: %s", scan_names[scanlines]); break;
-			case VI_FIT:   snprintf_(t, 34, "HDMI width: %s", hdmifit ? "fit all 754 px" : "720 px, sharp"); break;
-			case VI_HPOS:  if (hdmifit) snprintf_(t, 34, "HDMI position: (fit)");
-			               else snprintf_(t, 34, "HDMI position: %s%d", hpos > 17 ? "+" : hpos < 17 ? "-" : "", hpos > 17 ? hpos - 17 : 17 - hpos); break;
-			case VI_VGA:   snprintf_(t, 34, "VGA: %s", video15k ? "15 kHz RGB" : "31 kHz"); break;
-			case VI_BOXES: snprintf_(t, 34, "Status boxes: %s", statusbar ? "on" : "off"); break;
+			case VI_SCAN:  osd_item(l, IC_VIDEO, "Scanlines", scan_names[scanlines], sel, 1); break;
+			case VI_FIT:   osd_item(l, IC_VIDEO, "HDMI width", hdmifit ? "fit 754 px" : "720 px sharp", sel, 1); break;
+			case VI_HPOS:
+				if (hdmifit) strlcpy_(v, "(fit)", sizeof(v));
+				else snprintf_(v, sizeof(v), "%s%d", hpos > 17 ? "+" : hpos < 17 ? "-" : "", hpos > 17 ? hpos - 17 : 17 - hpos);
+				osd_item(l, IC_VIDEO, "HDMI position", v, sel, !hdmifit); break;
+			case VI_VGA:   osd_item(l, IC_VIDEO, "VGA", video15k ? "15 kHz RGB" : "31 kHz", sel, 1); break;
+			case VI_BOXES: osd_item(l, IC_VIDEO, "Status boxes", statusbar ? "on" : "off", sel, 1); break;
 			}
-			snprintf_(line, sizeof(line), " %s", t);
-			osd_print(1 + i, line, i == menu_sel);
 		}
-		osd_print(15, " Left/Right: change  Esc: back", 0);
+		draw_footer("\x1e \x1f change   Esc back", 0);
 	}
 	else if (menu_mode == M_OPTS) {
-		osd_print(0, "         Options", 0);
+		draw_title("Controls and audio");
 		for (int i = 0; i < OPT_ITEMS; i++) {
-			char t[34];
-			if (i == OI_SWAP) snprintf_(t, 34, "Joysticks: %s", joyswap ? "Next 1 = Amiga 2" : "Next 2 = Amiga 2");
-			else if (i == OI_HDMI) snprintf_(t, 34, "HDMI audio: %s", hdmi_audio ? "on" : "off (DVI)");
+			int sel = i == menu_sel, l = 1 + i;
+			if (i == OI_SWAP) osd_item(l, IC_JOYSTICK, "Ports", joyswap ? "Next 1 = Amiga 2" : "Next 2 = Amiga 2", sel, 1);
+			else if (i == OI_HDMI) osd_item(l, IC_AUDIO, "HDMI audio", hdmi_audio ? "on" : "off (DVI)", sel, 1);
 			else {
 				int j = i - OI_MAP0;
-				snprintf_(t, 34, "%-10s -> %s", ji_names[j], i == capture_item ? "press a key" : amiga_key_name(keymap[j]));
+				osd_item(l, IC_KEYBOARD, ji_names[j], i == capture_item ? "press a key" : amiga_key_name(keymap[j]), sel, 0);
 			}
-			snprintf_(line, sizeof(line), " %s", t);
-			osd_print(1 + i, line, i == menu_sel);
 		}
-		osd_print(15, capture_item >= 0 ? " Press the Amiga key to use" : " Enter: set key  Bksp: joystick", 0);
+		osd_rule(1 + OI_HDMI);
+		draw_footer(capture_item >= 0 ? "Press the Amiga key to use" : menu_sel >= OI_MAP0 ? "Enter set key   Del joystick" : "\x1e \x1f change   Esc back", 0);
 	}
 	else {
-		snprintf_(line, sizeof(line), " %s", cur_dir[0] ? cur_dir : "/");
-		osd_print(0, line, 0);
-		for (int i = 0; i < 14; i++) {
+		const char *what = file_target == T_KICK ? "Kickstart" : file_target == T_CD ? "CD" :
+		                   file_target == T_HD0 ? "DH0" : file_target == T_HD1 ? "DH1" : file_target == T_DF1 ? "DF1" : "DF0";
+		snprintf_(v, sizeof(v), "Choose %s", what);
+		draw_title(v);
+		for (int i = 0; i < 13; i++) {
 			int n = menu_top + i;
 			if (n >= file_count) break;
-			snprintf_(line, sizeof(line), file_isdir[n] == 1 ? " <%s>" : " %s", file_names[n]);
-			osd_print(1 + i, line, n == menu_sel);
+			const char *ic = file_isdir[n] == 2 ? IC_EJECT : file_isdir[n] ? (strcmp(file_names[n], "..") ? IC_FOLDER : IC_PARENT) :
+			                 file_target == T_CD ? IC_CD : file_target >= T_HD0 ? IC_HDD : file_target == T_KICK ? IC_KICK : IC_FLOPPY;
+			const char *nm = file_isdir[n] == 2 ? "Eject" : strcmp(file_names[n], "..") ? file_names[n] : "Parent folder";
+			osd_item(2 + i, ic, nm, 0, n == menu_sel, 0);
 		}
-		if (!file_count) osd_print(2, " (no files)", 0);
-		osd_print(15, file_target == T_KICK ? " Choose Kickstart (.rom)" : file_target == T_CD ? " Choose CD (.cue / .iso)" :
-		              file_target >= T_HD0 ? " Choose hard disk (.hdf)" : " Choose disk (.adf)", 0);
+		osd_scrollbar(2, 13, menu_top, 13, file_count);
+		// where we are, as a dim line under the title
+		snprintf_(v, sizeof(v), " %s", cur_dir[0] ? cur_dir : "/");
+		osd_print(1, v, 0);
+		osd_style(1, ST_DIM);
+		osd_rule(1);
+		if (!file_count) osd_item(3, 0, "No files here", 0, 0, 0);
+		draw_footer(file_target == T_KICK ? ".rom files" : file_target == T_CD ? ".cue and .iso files" :
+		            file_target >= T_HD0 ? ".hdf files" : ".adf files", 0);
 	}
 	osd_update();
 }
@@ -695,8 +734,8 @@ static void menu_key(int k)
 		switch (k) {
 		case MK_UP:   if (menu_sel > 0) menu_sel--; break;
 		case MK_DOWN: if (menu_sel < file_count - 1) menu_sel++; break;
-		case MK_LEFT:  menu_sel = menu_sel > 13 ? menu_sel - 13 : 0; break;
-		case MK_RIGHT: menu_sel = menu_sel + 13 < file_count ? menu_sel + 13 : (file_count ? file_count - 1 : 0); break;
+		case MK_LEFT:  menu_sel = menu_sel > 12 ? menu_sel - 12 : 0; break;
+		case MK_RIGHT: menu_sel = menu_sel + 12 < file_count ? menu_sel + 12 : (file_count ? file_count - 1 : 0); break;
 		case MK_ESC: case MK_BACK:
 			menu_mode = M_MAIN;
 			menu_sel = file_target == T_KICK ? MI_KICK : file_target == T_CD ? MI_DF1 : file_target >= T_HD0 ? MI_HD0 + file_target - T_HD0 : file_target;
@@ -749,7 +788,7 @@ static void menu_key(int k)
 			break;
 		}
 		if (menu_sel < menu_top) menu_top = menu_sel;
-		if (menu_sel >= menu_top + 14) menu_top = menu_sel - 13;
+		if (menu_sel >= menu_top + 13) menu_top = menu_sel - 12;
 	}
 	draw_menu();
 }
@@ -837,7 +876,7 @@ static void startup_screen(void)
 	while (millis() - t0 < hold) {
 		char l[40];
 		osd_clear();
-		osd_print(0, "  " VERSION " startup check", 1);
+		draw_title("Startup check");
 		for (int i = 0; i < 4; i++) osd_print(2 + i, chk_line[i], 0);
 		uint64_t m = KEYB_LO | ((uint64_t)KEYB_HI << 32);
 		int n = 0; for (uint64_t t = m; t; t &= t - 1) n++;
@@ -869,7 +908,8 @@ int main(void)
 	spi_uio_cmd8(UIO_MM2_RST, SPI_RST_CPU | SPI_CPU_HLT);
 	osd_show(0);
 
-	char df0[PATH_LEN], df1[PATH_LEN];
+	// the saved floppy names, kept in the file list's pool: nothing lists files before the menu opens
+	char *df0 = name_pool, *df1 = name_pool + PATH_LEN;
 	df0[0] = df1[0] = 0;
 	for (int tries = 0; tries < 3 && !sd_mounted; tries++) {
 		sd_mounted = f_mount(&fs, "", 1) == FR_OK;
