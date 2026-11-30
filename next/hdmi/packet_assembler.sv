@@ -12,11 +12,14 @@ module packet_assembler (
 );
 
 // 32 pixel wrap-around counter. See Section 5.2.3.4 for further information.
+// Next ports: restarted outside every data island, so one island cut short
+// (timing still being learnt after reset, a frame re-lock) can't leave every
+// later packet misaligned with bad ECC, which made sinks drop the audio.
 always_ff @(posedge clk_pixel)
 begin
-    if (reset)
+    if (reset || !data_island_period)
         counter <= 5'd0;
-    else if (data_island_period)
+    else
         counter <= counter + 5'd1;
 end
 // BCH packets 0 to 3 are transferred two bits at a time, see Section 5.2.3.4 for further information.
