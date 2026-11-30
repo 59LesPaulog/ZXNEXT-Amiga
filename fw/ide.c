@@ -50,6 +50,8 @@ typedef struct {
 	uint32_t total_sectors, spb, offset;
 	uint16_t id[256];
 	char     name[PATH_LEN];
+	uint32_t dostype;                     // for the virtual RDB's partition
+	DWORD    clmt[24];                    // FatFs fast-seek map: seeks without walking the FAT
 } drive_t;
 
 typedef struct {
@@ -257,7 +259,7 @@ static void fill_fake_rdb(drive_t *drive, uint32_t sector, int cnt)
 			uint32_t *e = p + 32;            // DosEnvec
 			e[0] = 0x10; e[1] = 0x80; e[3] = drive->heads; e[4] = 1; e[5] = drive->spt;
 			e[6] = 2; e[9] = 1; e[10] = drive->cylinders - 1; e[11] = 30;
-			e[13] = 0xffffff; e[14] = 0x7ffffffe; e[16] = 0x444f5301;
+			e[13] = 0xffffff; e[14] = 0x7ffffffe; e[16] = drive->dostype;
 			for (int i = 0; i < 64; i++) p[i] = SWAP(p[i]);
 			uint8_t *name = buff + 36;
 			name[0] = 3; name[1] = 'D'; name[2] = 'H'; name[3] = '0' + drive->drvnum;
@@ -511,7 +513,7 @@ static void ide_io(int num, int req)
 		ide->state = IDE_STATE_IDLE;
 		ide_get_regs(ide);
 #ifdef IDE_TRACE
-		printf_("ide%d: cmd %x drv %d lba %d sec %d cnt %d\n", num, ide->regs.cmd, ide->regs.drv, ide->regs.lba, ide->regs.sector, ide->regs.sector_count);
+		printf_("ide%d: cmd %x drv %d c/h/s %u/%u/%u cnt %d -> %u\n", num, ide->regs.cmd, ide->regs.drv, ide->regs.cylinder, ide->regs.head, ide->regs.sector, ide->regs.sector_count, get_lba(ide));
 #endif
 		int err = ide->drive[ide->regs.drv].present ? handle_hdd(ide) : 1;
 		if (err) {
@@ -558,7 +560,21 @@ int ide_open(int unit, const char *path)
 	                        f_open(&drive->f, path, FA_READ) == FR_OK)) {
 		chs_t chs;
 		strlcpy_(drive->name, path, sizeof(drive->name));
+		// Without a cluster map every seek walks the file's FAT chain from the
+		// start: ~100 SD reads per sector deep in a 50 MB image, so Kickstart's
+		// reads crawled and booting looked hung.  Up to 10 fragments mapped.
+		drive->clmt[0] = sizeof(drive->clmt) / sizeof(drive->clmt[0]);
+		drive->f.cltbl = drive->clmt;
+		if (f_lseek(&drive->f, CREATE_LINKMAP) != FR_OK) drive->f.cltbl = 0;
+		printf_("ide: %s fast seek\n", drive->f.cltbl ? "using" : "no");
 		guess_geometry(&drive->f, &chs);
+		// The virtual partition must carry the image's own DosType (DOS\3,
+		// DOS\5 ...), else the ROM filesystem is mounted with the wrong mode.
+		UINT n;
+		drive->dostype = 0x444f5301;
+		if (f_lseek(&drive->f, 0) == FR_OK && f_read(&drive->f, ide_buf, 4, &n) == FR_OK && n == 4 &&
+		    ide_buf[0] == 'D' && ide_buf[1] == 'O' && ide_buf[2] == 'S' && ide_buf[3] < 8)
+			drive->dostype = 0x444f5300 | ide_buf[3];
 		ide_img_set(unit, 1, chs.sectors, chs.heads, -chs.offset);
 		return 1;
 	}
