@@ -48,7 +48,6 @@ typedef struct {
 	uint8_t  present, drvnum;
 	uint16_t cylinders, heads, spt;
 	uint32_t total_sectors, spb, offset;
-	uint16_t id[256];
 	char     name[PATH_LEN];
 	uint32_t dostype;                     // for the virtual RDB's partition
 	DWORD    clmt[24];                    // FatFs fast-seek map: seeks without walking the FAT
@@ -271,9 +270,8 @@ static void fill_fake_rdb(drive_t *drive, uint32_t sector, int cnt)
 }
 
 // ------------------------------------------------------------ identify
-static void build_identify(drive_t *d)
+static void build_identify(drive_t *d, uint16_t *id)   // built on demand: saves 2 KB of RAM
 {
-	uint16_t *id = d->id;
 	memset(id, 0, 512);
 	id[0] = 0x0040; id[1] = d->cylinders; id[3] = d->heads; id[6] = d->spt;
 	static const char serial[20] = "AOHD00000           ";
@@ -324,7 +322,6 @@ static void ide_img_set(uint32_t drvnum, int present, int sectors, int heads, in
 		if (offset && drive->cylinders < 65535) drive->cylinders++;
 		drive->offset = offset;
 	}
-	build_identify(drive);
 	printf_("ide: unit %u %s, CHS %u/%u/%u\n", drvnum, present ? "present" : "empty",
 	        drive->cylinders, drive->heads, drive->spt);
 }
@@ -333,6 +330,39 @@ static uint32_t stat_cmds, stat_errs, stat_lba;
 static uint8_t stat_cmd;
 void ide_stats(uint32_t *cmds, uint32_t *errs, uint8_t *cmd, uint32_t *lba)
 { *cmds = stat_cmds; *errs = stat_errs; *cmd = stat_cmd; *lba = stat_lba; }
+
+// Ring of the last IDE events, written to /amiga/idelog.txt when the menu opens
+typedef struct { uint8_t what, cmd, drv, cnt, sec, head, res; uint16_t cyl; } ide_ev_t;
+#define LOG_N 48
+static ide_ev_t ide_log[LOG_N];
+static uint32_t log_pos, log_saved;
+static ide_ev_t *log_add(int num, int what, ide_config *ide)
+{
+	ide_ev_t *e = &ide_log[log_pos++ % LOG_N];
+	e->what = what | (num << 4); e->cmd = ide->regs.cmd; e->drv = ide->regs.drv; e->cnt = ide->regs.sector_count;
+	e->sec = ide->regs.sector; e->head = ide->regs.head; e->cyl = ide->regs.cylinder; e->res = 0;
+	return e;
+}
+
+void ide_log_save(void)
+{
+	if (log_pos == log_saved) return;
+	FIL f; UINT n; char line[64];
+	if (f_open(&f, "/amiga/idelog.txt", FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
+	uint32_t first = log_pos > LOG_N ? log_pos - LOG_N : 0;
+	snprintf_(line, sizeof(line), "%u events, %u cmds, %u errs\n", (unsigned)log_pos, (unsigned)stat_cmds, (unsigned)stat_errs);
+	f_write(&f, line, strlen(line), &n);
+	for (uint32_t i = first; i < log_pos; i++) {
+		ide_ev_t *e = &ide_log[i % LOG_N];
+		static const char *what[] = { "?", "?", "?", "?", "cmd", "data?", "reset" };
+		snprintf_(line, sizeof(line), "%u ide%u %s %02X drv %u c/h/s %u/%u/%u cnt %u %s\n", (unsigned)i, e->what >> 4,
+		          what[(e->what & 15) < 7 ? (e->what & 15) : 0], e->cmd, e->drv, e->cyl, e->head, e->sec, e->cnt,
+		          e->res == 1 ? "ABORT" : e->res == 2 ? "READ FAIL" : "ok");
+		f_write(&f, line, strlen(line), &n);
+	}
+	f_close(&f);
+	log_saved = log_pos;
+}
 
 // ------------------------------------------------------------ LBA helpers
 static uint32_t get_lba(ide_config *ide)
@@ -467,7 +497,8 @@ static int handle_hdd(ide_config *ide)
 		ide->regs.drv = drv;
 		ide->regs.io_size = 1;
 		ide->regs.status = ATA_STATUS_RDY | ATA_STATUS_DRQ | ATA_STATUS_IRQ | ATA_STATUS_END;
-		ide_send_data(ide->drive[ide->regs.drv].id, 256);
+		build_identify(&ide->drive[ide->regs.drv], (uint16_t *)ide_buf);
+		ide_send_data((uint16_t *)ide_buf, 256);
 		ide_set_regs(ide);
 		break; }
 	case 0xC4: process_read(ide, 1); break;              // read multiple
@@ -521,9 +552,11 @@ static void ide_io(int num, int req)
 		printf_("ide%d: cmd %x drv %d c/h/s %u/%u/%u cnt %d -> %u\n", num, ide->regs.cmd, ide->regs.drv, ide->regs.cylinder, ide->regs.head, ide->regs.sector, ide->regs.sector_count, get_lba(ide));
 #endif
 		ide->null = 0;
+		ide_ev_t *ev = log_add(num, 4, ide);
 		uint8_t cmd0 = ide->regs.cmd; uint32_t lba0 = get_lba(ide);
 		int err = ide->drive[ide->regs.drv].present ? handle_hdd(ide) : 1;
 		if (ide->drive[ide->regs.drv].present) { stat_cmds++; if (err || ide->null) { stat_errs++; stat_cmd = cmd0; stat_lba = lba0; } }
+		ev->res = err ? 1 : ide->null ? 2 : 0;
 		if (err) {
 			ide->regs.status = ATA_STATUS_RDY | ATA_STATUS_ERR | ATA_STATUS_IRQ;
 			ide->regs.error = ATA_ERR_ABRT;
@@ -531,6 +564,7 @@ static void ide_io(int num, int req)
 		}
 	}
 	else if (req == 5) {                                  // unexpected data request
+		log_add(num, 5, ide);
 		ide->state = IDE_STATE_IDLE;
 		ide->regs.status = ATA_STATUS_RDY | ATA_STATUS_ERR | ATA_STATUS_IRQ;
 		ide->regs.error = ATA_ERR_ABRT;
@@ -538,6 +572,7 @@ static void ide_io(int num, int req)
 	}
 	else if (req == 6) {                                  // reset
 		ide_get_regs(ide);
+		log_add(num, 6, ide);
 		ide->regs.head = 0;
 		ide->regs.error = 0;
 		ide->regs.sector = 1;

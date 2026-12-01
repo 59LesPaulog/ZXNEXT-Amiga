@@ -14,7 +14,7 @@
 #include "cdimg.h"
 #include "cd32.h"
 
-#define VERSION "AmigaNext 0.12.3"
+#define VERSION "AmigaNext 0.12.4"
 
 static FATFS fs;
 static int sd_mounted;
@@ -587,6 +587,7 @@ static void open_files(int target)
 static void menu_open(void)
 {
 	input_release_all();
+	ide_log_save();
 	menu_mode = M_MAIN; menu_sel = 0;
 	osd_show(1);
 	draw_menu();
