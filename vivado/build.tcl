@@ -24,7 +24,7 @@ file mkdir $out
 # ---- sources
 set minimig [glob $root/rtl/minimig/*.v]
 read_verilog $minimig
-read_vhdl    $root/rtl/minimig/dpram.vhd
+read_verilog $root/next/dpram.v    ;# not dpram.vhd: see next/dpram.v
 if {$aga} {
 	# TG68K 68020 (VHDL) replaces fx68k
 	read_vhdl [list $root/rtl/tg68k/TG68K_Pack.vhd $root/rtl/tg68k/TG68K_ALU.vhd $root/rtl/tg68k/TG68KdotC_Kernel.vhd]

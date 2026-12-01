@@ -73,6 +73,6 @@ $VERILATOR --cc --exe --build -j 8 -O3 --top-module tb -Mdir $OBJ \
   -Wno-INITIALDLY -Wno-CASEINCOMPLETE -Wno-SYMRSVDWORD -Wno-PINMISSING -Wno-IMPLICIT \
   --no-timing --no-assert $SIMDEFS --x-assign unique --x-initial unique \
   -I$ROOT/rtl/minimig -I$ROOT/rtl/fx68k \
-  tb.sv $NEXT $CPU $ROOT/tools/lint/dpram_lint.sv \
+  tb.sv $NEXT $CPU $ROOT/next/dpram.v \
   $(ls $ROOT/rtl/minimig/*.v) main.cpp -CFLAGS -O2 -MAKEFLAGS CFG_CXXFLAGS_PCH_I=-include > build/verilator.log 2>&1 || { tail -30 build/verilator.log; exit 1; }
 cd build && ./${OBJ#build/}/Vtb sd.img ${1:-7000} $RUNARG
