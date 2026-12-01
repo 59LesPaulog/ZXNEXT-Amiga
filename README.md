@@ -227,7 +227,7 @@ buffer, so there is no 720p or 1080p scaling (which also keeps the delay to a fe
 | Scanlines | off, light (25%), medium (50%), dark (75%) | On HDMI and 31 kHz VGA; the menu itself is never dimmed |
 | HDMI width | 720 px, sharp; fit all 754 px | Sharp shows 720 of the Amiga's 754 pixels 1:1. Fit squeezes in the whole width, but fine hires detail can lose a column here and there |
 | HDMI position | -17 to +17 | Sharp mode only: moves which 720 pixels you see. Enter re-centres |
-| VGA | 31 kHz; 15 kHz RGB | 15 kHz is for a SCART TV or arcade monitor (composite sync on the VGA HSYNC pin) |
+| VGA | as Next; 31 kHz; 15 kHz RGB | **as Next** (the default) follows the Next's own setting in `/machines/next/config.ini`: `scandoubler=0` (RGB) gives 15 kHz RGB for a SCART TV or arcade monitor (composite sync on the VGA HSYNC pin), otherwise 31 kHz VGA |
 | Status boxes | on, off | The coloured boxes at the top left (see Troubleshooting) |
 
 **HDMI audio** is on the Options page. Turning it off sends plain DVI, which some displays accept more readily.
@@ -294,6 +294,7 @@ are on until the menu software starts, then follow the **Status boxes** video op
 | Problem | What to try |
 | --- | --- |
 | No picture at all | Check the status boxes appear; try VGA; try another HDMI screen |
+| No picture on VGA, or on a SCART TV | The VGA connector follows the Next's own video setting (VGA or RGB); set that in NextZXOS, or set **VGA** in the Video menu over HDMI. 31 kHz VGA is 50 Hz (PAL Amiga), which some VGA monitors refuse |
 | No sound over HDMI | HDMI audio must be on (Options page); check the screen plays HDMI sound; the Next's audio jack always has sound |
 | "Put kick.rom in /amiga/" | Copy a Kickstart to `/amiga/`, or pick one on the **Kick** line |
 | Floppy doesn't boot | Check the name ends in `.adf` and the menu shows it on DF0 |

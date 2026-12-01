@@ -14,7 +14,7 @@
 #include "cdimg.h"
 #include "cd32.h"
 
-#define VERSION "AmigaNext 0.12.6"
+#define VERSION "AmigaNext 0.12.7"
 
 static FATFS fs;
 static int sd_mounted;
@@ -53,7 +53,9 @@ static const char *chipram_names[] = { "512K", "1M", "1.5M", "2M" };
 static const char *cpu_names[] = { "68000", "68010", "68020", "68020 turbo" };
 static const uint8_t cpu_bits[] = { 0x00, 0x01, 0x03 | 0x08, 0x03 | 0x0C };   // [3] turbo kick, [2] turbo chip
 static const char *chipset_name(void) { return cd32 ? "CD32" : chipset == 0x10 ? "AGA" : chipset ? "ECS" : "OCS"; }
-static uint8_t video15k = 0;
+static uint8_t video15k = 0;     // VGA connector: 15 kHz RGB + csync (SCART) instead of 31 kHz
+static uint8_t vga_mode = 0;     // 0 = as the Next is set up (config.ini), 1 = 31 kHz, 2 = 15 kHz RGB
+static int8_t  next_rgb = -1;    // the Next's own setting: 1 RGB/SCART, 0 VGA/HDMI, -1 unknown
 static uint8_t hdmi_audio = 1;
 static uint8_t scanlines;            // 0 off, 1 25 %, 2 50 %, 3 75 %
 static uint8_t hdmifit;              // squeeze all 754 Amiga pixels into the 720 of HDMI
@@ -109,7 +111,7 @@ static void cfg_save(void)
 	snprintf_(line, sizeof(line), "chipram=%u\n", chipram);              f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "extram=%u\n", extram);                f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "cpu=%u\n", cputype);                  f_write(&f, line, strlen(line), &n);
-	snprintf_(line, sizeof(line), "video=%s\n", video15k ? "15k" : "31k"); f_write(&f, line, strlen(line), &n);
+	snprintf_(line, sizeof(line), "vga=%s\n", vga_mode == 1 ? "31k" : vga_mode == 2 ? "15k" : "auto"); f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "hdmi_audio=%u\n", hdmi_audio);        f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "joyswap=%u\n", joyswap);              f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "scanlines=%u\n", scanlines);          f_write(&f, line, strlen(line), &n);
@@ -159,7 +161,8 @@ static void cfg_load(char *df0, char *df1)
 			else if (!strcmp(l, "chipram")) chipram = atoi_(v) & 3;
 			else if (!strcmp(l, "extram")) extram = atoi_(v) & 3;
 			else if (!strcmp(l, "cpu")) cputype = atoi_(v) & 3;
-			else if (!strcmp(l, "video")) video15k = !strcmp(v, "15k");
+			else if (!strcmp(l, "video")) { if (!strcmp(v, "15k")) vga_mode = 2; }   // older files
+			else if (!strcmp(l, "vga")) vga_mode = !strcmp(v, "31k") ? 1 : !strcmp(v, "15k") ? 2 : 0;
 			else if (!strcmp(l, "hdmi_audio")) hdmi_audio = v[0] != '0';
 			else if (!strcmp(l, "joyswap")) joyswap = v[0] == '1';
 			else if (!strcmp(l, "scanlines")) scanlines = atoi_(v) & 3;
@@ -319,9 +322,35 @@ static void set_video(void)
 	VIDEO = scanlines | (hdmifit << 2) | (hpos << 3) | (statusbar << 9);
 }
 
+// The Next's own video setting, as NextZXOS keeps it: scandoubler=0 is
+// 15 kHz RGB for SCART, 1 is 31 kHz VGA (timing=7 is HDMI, also 31 kHz)
+static void next_cfg_load(void)
+{
+	FIL f; UINT n;
+	if (f_open(&f, "/machines/next/config.ini", FA_READ) != FR_OK) return;
+	char *data = (char *)scratch;
+	f_read(&f, data, sizeof(scratch) - 1, &n);
+	data[n] = 0;
+	f_close(&f);
+	for (char *l = data; *l; ) {
+		char *e = strchr(l, '\n'); if (e) *e = 0;
+		char *r = strchr(l, '\r'); if (r) *r = 0;
+		char *c = strchr(l, ';'); if (c) *c = 0;
+		while (*l == ' ' || *l == '\t') l++;
+		if (!memcmp(l, "scandoubler", 11)) {
+			char *v = strchr(l, '=');
+			if (v) { v++; while (*v == ' ') v++; next_rgb = *v == '0'; }
+		}
+		if (!e) break;
+		l = e + 1;
+	}
+	printf_("next: config.ini %s\n", next_rgb < 0 ? "has no scandoubler line" : next_rgb ? "RGB 15 kHz" : "VGA/HDMI 31 kHz");
+}
+
 static void set_misc(void)
 {
 	set_video();
+	video15k = vga_mode == 2 || (vga_mode == 0 && next_rgb == 1);
 	misc_shadow = (video15k ? MISC_RGB15K : 0) | (hdmi_audio ? 0 : MISC_DVI) | (kick1mb ? MISC_KICK1MB : 0) | (cd32 ? MISC_CD32 : 0);
 	for (int i = JI_X; i < JI_COUNT; i++) if (keymap[i] != JOYMAP_NONE) misc_shadow |= MISC_MDPAD;
 	MISC = misc_shadow;
@@ -530,7 +559,7 @@ static void draw_menu(void)
 				if (hdmifit) strlcpy_(v, "(fit)", sizeof(v));
 				else snprintf_(v, sizeof(v), "%s%d", hpos > 17 ? "+" : hpos < 17 ? "-" : "", hpos > 17 ? hpos - 17 : 17 - hpos);
 				osd_item(l, IC_VIDEO, "HDMI position", v, sel, !hdmifit); break;
-			case VI_VGA:   osd_item(l, IC_VIDEO, "VGA", video15k ? "15 kHz RGB" : "31 kHz", sel, 1); break;
+			case VI_VGA:   osd_item(l, IC_VIDEO, "VGA", vga_mode == 1 ? "31 kHz" : vga_mode == 2 ? "15 kHz RGB" : video15k ? "as Next: RGB" : "as Next: 31 kHz", sel, 1); break;
 			case VI_BOXES: osd_item(l, IC_VIDEO, "Status boxes", statusbar ? "on" : "off", sel, 1); break;
 			}
 		}
@@ -632,6 +661,7 @@ static void apply_preset(int m)
 	cputype  = pr->cpu;
 	if (!cd32 && !find_named_kick(pr->kicks, kick_path))
 		printf_("machine: no %s Kickstart found, keeping %s\n", pr->name, kick_path);
+	if (sd_mounted) next_cfg_load();
 	cfg_sanitise();
 	set_misc();
 	if (cd32 && cd_path[0] && !cd_mounted()) set_cd(cd_path);
@@ -699,7 +729,7 @@ static void menu_key(int k)
 			case VI_SCAN:  scanlines = (scanlines + d) & 3; break;
 			case VI_FIT:   hdmifit ^= 1; break;
 			case VI_HPOS:  if (!hdmifit) { int p = (k == MK_ENTER) ? 17 : hpos + d; if (p >= 0 && p <= 34) hpos = p; } break;
-			case VI_VGA:   video15k ^= 1; break;
+			case VI_VGA:   vga_mode = (vga_mode + (d < 0 ? 2 : 1)) % 3; break;
 			case VI_BOXES: statusbar ^= 1; break;
 			}
 			set_misc();
