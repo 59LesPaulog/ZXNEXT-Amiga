@@ -91,6 +91,7 @@ phys_opt_design
 route_design
 write_checkpoint -force $out/post_route.dcp
 report_utilization    -file $out/utilization.rpt
+report_utilization -hierarchical -hierarchical_depth 4 -file $out/utilization_hier.rpt
 report_timing_summary -file $out/timing.rpt -max_paths 20
 report_drc            -file $out/drc.rpt
 
