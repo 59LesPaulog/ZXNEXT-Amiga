@@ -279,31 +279,33 @@ always @(posedge clk) n_data_r <= {n_data_r[0], n_data};
 wire [31:0] buf_readdata;
 wire [31:0] buf_q;
 
-dpram #(12,16) io_buf0
+// AmigaNext: 1K x 16 per half (8 sectors, the firmware's IO_MAX), not 4K:
+// the full-size buffer no longer fits the 7A35T once it is really built
+dpram #(10,16) io_buf0
 (
 	.clock(clk),
 
-	.address_a(mgmt_cnt[12:1]),
+	.address_a(mgmt_cnt[10:1]),
 	.data_a(mgmt_writedata),
 	.wren_a(mgmt_write & &mgmt_address & ~mgmt_cnt[0]),
 	.q_a(buf_readdata[15:0]),
 
-	.address_b(io_cnt[12:1]),
+	.address_b(io_cnt[10:1]),
 	.data_b(io_writedata[15:0]),
 	.wren_b(write_data_io & (io_32 | ~io_cnt[0])),
 	.q_b(buf_q[15:0])
 );
 
-dpram #(12,16) io_buf1
+dpram #(10,16) io_buf1
 (
 	.clock(clk),
 
-	.address_a(mgmt_cnt[12:1]),
+	.address_a(mgmt_cnt[10:1]),
 	.data_a(mgmt_writedata),
 	.wren_a(mgmt_write & &mgmt_address & mgmt_cnt[0]),
 	.q_a(buf_readdata[31:16]),
 
-	.address_b(io_cnt[12:1]),
+	.address_b(io_cnt[10:1]),
 	.data_b(io_32 ? io_writedata[31:16] : io_writedata[15:0]),
 	.wren_b(write_data_io & (io_32 | io_cnt[0])),
 	.q_b(buf_q[31:16])

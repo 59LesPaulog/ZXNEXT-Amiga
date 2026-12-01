@@ -32,7 +32,7 @@ hardfile) get a virtual RDB + partition block in front, as on MiSTer.
 #define IDE_STATE_IDLE  0
 #define IDE_STATE_RESET 1
 
-#define IO_MAX 8                       // sectors per transfer
+#define IO_MAX 8                       // sectors per transfer (the core's IDE buffer holds 8: rtl/minimig/ide.v)
 
 #define SWAP(a) ((((a)&0x000000ff)<<24)|(((a)&0x0000ff00)<<8)|(((a)&0x00ff0000)>>8)|(((a)&0xff000000)>>24))
 #define RDB_MAGIC 0x4B534452           // "RDSK" read as a little-endian word

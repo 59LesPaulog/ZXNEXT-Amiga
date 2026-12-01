@@ -14,7 +14,7 @@
 #include "cdimg.h"
 #include "cd32.h"
 
-#define VERSION "AmigaNext 0.12.5"
+#define VERSION "AmigaNext 0.12.6"
 
 static FATFS fs;
 static int sd_mounted;
