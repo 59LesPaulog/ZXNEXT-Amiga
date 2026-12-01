@@ -46,6 +46,11 @@ module amiganext_core
 	output        osd_de,
 	output        osd_hs,
 	output        osd_vs,
+	// for HDMI: the menu's output, or in 15 kHz RGB mode (menu on the RGB
+	// picture) the 31 kHz picture without the menu
+	output reg [23:0] hdmi_rgb,
+	output reg        hdmi_de,
+	output reg        hdmi_vs,
 	output reg [7:0] vga_r,
 	output reg [7:0] vga_g,
 	output reg [7:0] vga_b,
@@ -659,6 +664,12 @@ always @(*) begin
 	endcase
 end
 assign osd_rgb = sb_in ? sb_col : osd_rgb_i;
+
+always @(posedge clk_sys) begin
+	hdmi_rgb <= rgb15_sel ? {sl_r, sl_g, sl_b} : osd_rgb;
+	hdmi_de  <= rgb15_sel ? ld_de : osd_de;
+	hdmi_vs  <= rgb15_sel ? ~ld_vs_n : osd_vs;
+end
 
 
 

@@ -110,6 +110,8 @@ wire        sram_dout_en;
 wire  [1:0] ps2_clk_low, ps2_dat_low;
 wire [23:0] osd_rgb;
 wire        osd_de, osd_hs, osd_vs;
+wire [23:0] hdmi_rgb;
+wire        hdmi_de, hdmi_vs;
 wire  [7:0] misc;
 wire [15:0] video_cfg;
 wire [15:0] pcm_l, pcm_r;
@@ -162,6 +164,9 @@ amiganext_core core
 	.osd_de      (osd_de),
 	.osd_hs      (osd_hs),
 	.osd_vs      (osd_vs),
+	.hdmi_rgb    (hdmi_rgb),
+	.hdmi_de     (hdmi_de),
+	.hdmi_vs     (hdmi_vs),
 	.vga_r       (vga_r),
 	.vga_g       (vga_g),
 	.vga_b       (vga_b),
@@ -220,9 +225,9 @@ end endgenerate
 hdmi_576p hdmi
 (
 	.clk_sys (clk_sys),
-	.rgb_in  (osd_rgb),
-	.de_in   (osd_de),
-	.vs_in   (osd_vs),
+	.rgb_in  (hdmi_rgb),
+	.de_in   (hdmi_de),
+	.vs_in   (hdmi_vs),
 	.pcm_l   (pcm_l),
 	.pcm_r   (pcm_r),
 	.pcm_ce  (pcm_ce),
