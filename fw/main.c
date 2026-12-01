@@ -54,7 +54,10 @@ static const char *cpu_names[] = { "68000", "68010", "68020", "68020 turbo" };
 static const uint8_t cpu_bits[] = { 0x00, 0x01, 0x03 | 0x08, 0x03 | 0x0C };   // [3] turbo kick, [2] turbo chip
 static const char *chipset_name(void) { return cd32 ? "CD32" : chipset == 0x10 ? "AGA" : chipset ? "ECS" : "OCS"; }
 static uint8_t video15k = 0;     // VGA connector: 15 kHz RGB + csync (SCART) instead of 31 kHz
-static uint8_t vga_mode = 0;     // 0 = as the Next is set up (config.ini), 1 = 31 kHz, 2 = 15 kHz RGB
+// 0 = as the Next is set up (config.ini), 1 = 31 kHz, 2 = 15 kHz RGB.  Not
+// saved: in 15 kHz RGB mode the menu leaves HDMI, so a wrong choice is undone
+// by switching off
+static uint8_t vga_mode = 0;
 static int8_t  next_rgb = -1;    // the Next's own setting: 1 RGB/SCART, 0 VGA/HDMI, -1 unknown
 static uint8_t hdmi_audio = 1;
 static uint8_t scanlines;            // 0 off, 1 25 %, 2 50 %, 3 75 %
@@ -111,7 +114,6 @@ static void cfg_save(void)
 	snprintf_(line, sizeof(line), "chipram=%u\n", chipram);              f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "extram=%u\n", extram);                f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "cpu=%u\n", cputype);                  f_write(&f, line, strlen(line), &n);
-	snprintf_(line, sizeof(line), "vga=%s\n", vga_mode == 1 ? "31k" : vga_mode == 2 ? "15k" : "auto"); f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "hdmi_audio=%u\n", hdmi_audio);        f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "joyswap=%u\n", joyswap);              f_write(&f, line, strlen(line), &n);
 	snprintf_(line, sizeof(line), "scanlines=%u\n", scanlines);          f_write(&f, line, strlen(line), &n);
@@ -161,8 +163,6 @@ static void cfg_load(char *df0, char *df1)
 			else if (!strcmp(l, "chipram")) chipram = atoi_(v) & 3;
 			else if (!strcmp(l, "extram")) extram = atoi_(v) & 3;
 			else if (!strcmp(l, "cpu")) cputype = atoi_(v) & 3;
-			else if (!strcmp(l, "video")) { if (!strcmp(v, "15k")) vga_mode = 2; }   // older files
-			else if (!strcmp(l, "vga")) vga_mode = !strcmp(v, "31k") ? 1 : !strcmp(v, "15k") ? 2 : 0;
 			else if (!strcmp(l, "hdmi_audio")) hdmi_audio = v[0] != '0';
 			else if (!strcmp(l, "joyswap")) joyswap = v[0] == '1';
 			else if (!strcmp(l, "scanlines")) scanlines = atoi_(v) & 3;
@@ -661,7 +661,6 @@ static void apply_preset(int m)
 	cputype  = pr->cpu;
 	if (!cd32 && !find_named_kick(pr->kicks, kick_path))
 		printf_("machine: no %s Kickstart found, keeping %s\n", pr->name, kick_path);
-	if (sd_mounted) next_cfg_load();
 	cfg_sanitise();
 	set_misc();
 	if (cd32 && cd_path[0] && !cd_mounted()) set_cd(cd_path);
@@ -964,6 +963,7 @@ int main(void)
 			find_named_kick(pr->kicks, kick_path);
 		}
 	}
+	if (sd_mounted) next_cfg_load();
 	cfg_sanitise();
 	set_misc();
 

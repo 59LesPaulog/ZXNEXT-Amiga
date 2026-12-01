@@ -588,10 +588,12 @@ osd osd
 	.io_strobe (io_strobe),
 	.io_din    (io_din),
 	.clk_video (clk_sys),
-	.din       ({sl_r, sl_g, sl_b}),
-	.de_in     (ld_de),
-	.vs_in     (~ld_vs_n),
-	.hs_in     (~ld_hs_n),
+	// 15 kHz RGB (misc[1]): the menu goes on the Amiga's own signal instead
+	// of the line-doubled one (HDMI shows nothing useful meanwhile)
+	.din       (misc[1] ? {red, green, blue} : {sl_r, sl_g, sl_b}),
+	.de_in     (misc[1] ? ~(hblank | vblank) : ld_de),
+	.vs_in     (misc[1] ? ~vs_n : ~ld_vs_n),
+	.hs_in     (misc[1] ? ~hs_n : ~ld_hs_n),
 	.dout      (osd_rgb_i),
 	.de_out    (osd_de),
 	.vs_out    (osd_vs),
@@ -635,11 +637,14 @@ assign osd_rgb = sb_in ? sb_col : osd_rgb_i;
 
 
 
-// VGA: 31 kHz with OSD, or misc[1] = 15 kHz RGB (csync on hsync pin) for SCART
+// VGA: 31 kHz, or misc[1] = 15 kHz RGB (csync on hsync pin) for SCART; the
+// OSD is on both (it sits on the 15 kHz signal in RGB mode)
 always @(posedge clk_sys) begin
 	if (misc[1]) begin
-		{vga_r, vga_g, vga_b} <= {red, green, blue};
-		vga_hs <= ~(~hs_n ^ ~vs_n);   // composite sync, active low
+		// black outside the picture: a TV takes its black level from the
+		// back porch, so colour there (the border colour) darkens everything
+		{vga_r, vga_g, vga_b} <= osd_de ? osd_rgb : 24'd0;
+		vga_hs <= ~(osd_hs ^ osd_vs);  // composite sync, active low
 		vga_vs <= 1'b1;
 	end
 	else begin
