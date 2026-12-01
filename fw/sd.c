@@ -4,9 +4,13 @@
 #include "fatfs/ff.h"
 #include "fatfs/diskio.h"
 
-static int sd_hc;        // 1 = SDHC/SDXC (block addressing)
-static int sd_ok;
-static uint32_t spi_ctrl_div = 35;
+// two cards on one SPI bus with their own selects: SD0 (the Next's boot
+// card) and SD1; SPI_CTRL bit 1 picks which one CS drives
+static int card;          // the card this transfer is for
+static int hc[2];         // 1 = SDHC/SDXC (block addressing)
+static int ok_[2];
+static uint32_t spi_ctrl_div = 35, div_[2] = {35, 35};
+#define sd_hc hc[card]
 
 static inline uint8_t xfer(uint8_t b)
 {
@@ -16,7 +20,8 @@ static inline uint8_t xfer(uint8_t b)
 	return (uint8_t)SPI_DATA;
 }
 
-static void cs(int sel) { SPI_CTRL = (spi_ctrl_div << 8) | (sel ? 0 : 1); }
+static void cs(int sel) { SPI_CTRL = (spi_ctrl_div << 8) | ((uint32_t)card << 1) | (sel ? 0 : 1); }
+static void use(int c) { card = c; spi_ctrl_div = div_[c]; }
 
 static uint8_t cmd(uint8_t c, uint32_t arg)
 {
@@ -31,16 +36,17 @@ static uint8_t cmd(uint8_t c, uint32_t arg)
 
 static uint8_t acmd(uint8_t c, uint32_t arg) { cmd(55, 0); return cmd(c, arg); }
 
-int sd_init(void)
+static int sd_init(int c)
 {
-	sd_ok = 0;
+	use(c);
+	ok_[c] = 0;
 	spi_ctrl_div = 35;                 // ~400 kHz
 	cs(0);
 	for (int i = 0; i < 12; i++) xfer(0xFF);
 	cs(1);
 	uint8_t r = 0xFF;
 	for (int i = 0; i < 20 && r != 1; i++) r = cmd(0, 0);
-	if (r != 1) { cs(0); return 0; }
+	if (r != 1) { cs(0); div_[c] = 35; return 0; }
 
 	int v2 = 0;
 	if (cmd(8, 0x1AA) == 1) {
@@ -49,7 +55,7 @@ int sd_init(void)
 	}
 	uint32_t t = millis();
 	do { r = acmd(41, v2 ? 0x40000000 : 0); } while (r != 0 && millis() - t < 1000);
-	if (r != 0) { cs(0); return 0; }
+	if (r != 0) { cs(0); div_[c] = 35; return 0; }
 
 	sd_hc = 0;
 	if (v2 && cmd(58, 0) == 0) {
@@ -58,8 +64,8 @@ int sd_init(void)
 	}
 	if (!sd_hc) cmd(16, 512);
 	cs(0);
-	spi_ctrl_div = 0;                  // 28.375 / 2 = 14 MHz
-	sd_ok = 1;
+	spi_ctrl_div = div_[c] = 0;        // 28.375 / 2 = 14 MHz
+	ok_[c] = 1;
 	return 1;
 }
 
@@ -85,7 +91,7 @@ static void rx_block(uint8_t *buf)
 	(void)SPI_BURST;                  // CRC
 }
 
-int sd_read(uint32_t lba, uint8_t *buf)
+static int sd_read(uint32_t lba, uint8_t *buf)
 {
 	cs(1);
 	if (cmd(17, sd_hc ? lba : lba << 9) != 0 || !wait_token()) { cs(0); return 0; }
@@ -118,7 +124,7 @@ static int sd_read_multi(uint32_t lba, uint8_t *buf, uint32_t count)
 	return ok;
 }
 
-int sd_write(uint32_t lba, const uint8_t *buf)
+static int sd_write(uint32_t lba, const uint8_t *buf)
 {
 	cs(1);
 	if (cmd(24, sd_hc ? lba : lba << 9) != 0) { cs(0); return 0; }
@@ -133,19 +139,25 @@ int sd_write(uint32_t lba, const uint8_t *buf)
 }
 
 // ------------------------------------------------------------ FatFs glue
-DSTATUS disk_status(BYTE pdrv)     { (void)pdrv; return sd_ok ? 0 : STA_NOINIT; }
-DSTATUS disk_initialize(BYTE pdrv) { (void)pdrv; return sd_init() ? 0 : STA_NOINIT; }
+DSTATUS disk_status(BYTE pdrv)     { return pdrv < 2 && ok_[pdrv] ? 0 : STA_NOINIT; }
+DSTATUS disk_initialize(BYTE pdrv)
+{
+	int r = pdrv < 2 && sd_init(pdrv);
+	return r ? 0 : STA_NOINIT;
+}
 
 DRESULT disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count)
 {
-	(void)pdrv;
+	if (pdrv > 1) return RES_PARERR;
+	use(pdrv);
 	if (count > 1) return sd_read_multi(sector, buff, count) ? RES_OK : RES_ERROR;
 	return sd_read(sector, buff) ? RES_OK : RES_ERROR;
 }
 
 DRESULT disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count)
 {
-	(void)pdrv;
+	if (pdrv > 1) return RES_PARERR;
+	use(pdrv);
 	for (; count; count--, sector++, buff += 512) if (!sd_write(sector, buff)) return RES_ERROR;
 	return RES_OK;
 }

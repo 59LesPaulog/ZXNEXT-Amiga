@@ -56,6 +56,11 @@ Both cores have:
 
 Amiga Forever's encrypted ROMs also work: put its `rom.key` in `/amiga/` too.
 
+The `/amiga` folder can be on either of the Next's SD cards: the core uses the
+card the Next boots from (SD0) if it has `/amiga`, otherwise the second card
+(SD1). In the file lists, the top of a card shows the other card as a folder
+(**SD card 0** / **SD card 1**), so disks can come from both.
+
 ## Building the cores (Windows)
 
 Each core takes Vivado roughly 10 to 20 minutes. The menu software comes

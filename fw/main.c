@@ -16,8 +16,10 @@
 
 #define VERSION "AmigaNext 0.12.7"
 
-static FATFS fs;
-static int sd_mounted;
+static FATFS fs[2];
+static int sd_mounted;           // a card is mounted
+static int card_ok[2];           // SD0 (the card the Next boots from), SD1
+static int home_card;            // the card with /amiga: the default drive
 static uint8_t buf[512];
 static uint8_t misc_shadow;
 
@@ -327,7 +329,7 @@ static void set_video(void)
 static void next_cfg_load(void)
 {
 	FIL f; UINT n;
-	if (f_open(&f, "/machines/next/config.ini", FA_READ) != FR_OK) return;
+	if (f_open(&f, "0:/machines/next/config.ini", FA_READ) != FR_OK) return;   // the Next's boot card
 	char *data = (char *)scratch;
 	f_read(&f, data, sizeof(scratch) - 1, &n);
 	data[n] = 0;
@@ -414,7 +416,7 @@ static int menu_mode, menu_sel, menu_top, file_target;
 static char cur_dir[128] = "/amiga";
 
 #define MAX_FILES 256
-static char  name_pool[6144];       // full long names, packed: a cut name can't be opened
+static char  name_pool[4096];       // full long names, packed: a cut name can't be opened
 static int   pool_used;
 static char *file_names[MAX_FILES];
 static uint8_t file_isdir[MAX_FILES];
@@ -433,11 +435,24 @@ static int add_file(const char *name, int dir)
 
 static const char *basename_(const char *p) { const char *s = strrchr(p, '/'); return s ? s + 1 : p; }
 
+// the top of a card: "", "/", "0:", "0:/", "1:", "1:/"
+static int at_root(const char *p)
+{
+	if (p[0] && p[1] == ':') p += 2;
+	return !p[0] || !strcmp(p, "/");
+}
+static int is_card_name(const char *n) { return (n[0] == '0' || n[0] == '1') && n[1] == ':' && !n[2]; }
+
 static void scan_dir(void)
 {
 	DIR d; FILINFO fi;
 	file_count = 0; pool_used = 0;
-	if (strcmp(cur_dir, "/") && cur_dir[0]) add_file("..", 1);
+	if (!at_root(cur_dir)) add_file("..", 1);
+	else if (card_ok[0] && card_ok[1]) {
+		// at the top of a card: the other card is a folder too
+		int here = (cur_dir[0] && cur_dir[1] == ':') ? cur_dir[0] - '0' : home_card;
+		add_file(here ? "0:" : "1:", 1);
+	}
 	if (f_opendir(&d, cur_dir[0] ? cur_dir : "/") != FR_OK) return;
 	const char *want = file_target == T_KICK ? ".rom" : file_target == T_CD ? ".cue" : file_target >= T_HD0 ? ".hdf" : ".adf";
 	while (f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
@@ -589,7 +604,8 @@ static void draw_menu(void)
 			if (n >= file_count) break;
 			const char *ic = file_isdir[n] == 2 ? IC_EJECT : file_isdir[n] ? (strcmp(file_names[n], "..") ? IC_FOLDER : IC_PARENT) :
 			                 file_target == T_CD ? IC_CD : file_target >= T_HD0 ? IC_HDD : file_target == T_KICK ? IC_KICK : IC_FLOPPY;
-			const char *nm = file_isdir[n] == 2 ? "Eject" : strcmp(file_names[n], "..") ? file_names[n] : "Parent folder";
+			const char *nm = file_isdir[n] == 2 ? "Eject" : !strcmp(file_names[n], "..") ? "Parent folder" :
+			                 is_card_name(file_names[n]) ? (file_names[n][0] == '0' ? "SD card 0" : "SD card 1") : file_names[n];
 			osd_item(2 + i, ic, nm, 0, n == menu_sel, 0);
 		}
 		osd_scrollbar(2, 13, menu_top, 13, file_count);
@@ -792,6 +808,7 @@ static void menu_key(int k)
 					char *s = strrchr(cur_dir, '/');
 					if (s) *s = 0;
 				}
+				else if (is_card_name(file_names[menu_sel])) strlcpy_(cur_dir, file_names[menu_sel], sizeof(cur_dir));
 				else {
 					strlcat_(cur_dir, "/", sizeof(cur_dir));
 					strlcat_(cur_dir, file_names[menu_sel], sizeof(cur_dir));
@@ -947,11 +964,22 @@ int main(void)
 	// the saved floppy names, kept in the file list's pool: nothing lists files before the menu opens
 	char *df0 = name_pool, *df1 = name_pool + PATH_LEN;
 	df0[0] = df1[0] = 0;
-	for (int tries = 0; tries < 3 && !sd_mounted; tries++) {
-		sd_mounted = f_mount(&fs, "", 1) == FR_OK;
-		if (!sd_mounted) delay_ms(200);
+	// both cards; the Amiga's files live on whichever has /amiga (SD0 first)
+	for (int tries = 0; tries < 3 && !card_ok[0]; tries++) {
+		card_ok[0] = f_mount(&fs[0], "0:", 1) == FR_OK;
+		if (!card_ok[0]) delay_ms(200);
 	}
-	printf_("sd: %s\n", sd_mounted ? "mounted" : "not found");
+	card_ok[1] = f_mount(&fs[1], "1:", 1) == FR_OK;
+	sd_mounted = card_ok[0] | card_ok[1];
+	{
+		FILINFO fi;
+		int has0 = card_ok[0] && f_stat("0:/amiga", &fi) == FR_OK;
+		int has1 = card_ok[1] && f_stat("1:/amiga", &fi) == FR_OK;
+		home_card = (!has0 && has1) || (!card_ok[0] && card_ok[1]);
+		f_chdrive(home_card ? "1:" : "0:");
+		printf_("sd: SD0 %s, SD1 %s; /amiga on SD%d\n", card_ok[0] ? (has0 ? "with /amiga" : "mounted") : "none",
+		        card_ok[1] ? (has1 ? "with /amiga" : "mounted") : "none", home_card);
+	}
 	POST = sd_mounted ? 0x02 : 0x42;
 	if (sd_mounted) {
 		FILINFO fi;

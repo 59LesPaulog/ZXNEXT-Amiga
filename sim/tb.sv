@@ -8,6 +8,7 @@ module tb
 	input         reset,
 
 	output        sd_cs_n,
+	output        sd_cs1_n,
 	output        sd_sclk,
 	output        sd_mosi,
 	input         sd_miso,
@@ -235,6 +236,7 @@ amiganext_core core
 	.sram_ub_n   (sram_ub_n),
 	.sram_lb_n   (sram_lb_n),
 	.sd_cs_n     (sd_cs_n),
+	.sd_cs1_n    (sd_cs1_n),
 	.sd_sclk     (sd_sclk),
 	.sd_mosi     (sd_mosi),
 	.sd_miso     (sd_miso),

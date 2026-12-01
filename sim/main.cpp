@@ -16,6 +16,7 @@ static uint64_t t114 = 0;          // clk_114 cycles
 
 // ------------------------------------------------------------ SD card
 struct SdCard {
+	int which = 0;                 // 0: SD0 (sd_cs_n), 1: SD1 (sd_cs1_n)
 	FILE *img = nullptr;
 	bool cs_prev = true, sclk_prev = false;
 	uint8_t rx = 0; int rx_bits = 0;
@@ -90,8 +91,8 @@ struct SdCard {
 	}
 	// called every clk_sys cycle
 	void tick() {
-		bool cs = top->sd_cs_n, sclk = top->sd_sclk;
-		if (cs) { cmdlen = 0; rx_bits = 0; top->sd_miso = 1; cs_prev = cs; sclk_prev = sclk; return; }
+		bool cs = (which ? top->sd_cs1_n : top->sd_cs_n) || !img, sclk = top->sd_sclk;
+		if (cs) { cmdlen = 0; rx_bits = 0; cs_prev = cs; sclk_prev = sclk; return; }   // (MISO idles high: main loop)
 		if (cs_prev && !cs) { rx_bits = 0; load_tx(); }
 		if (!sclk_prev && sclk) {                       // rising: sample MOSI
 			rx = (rx << 1) | (top->sd_mosi & 1);
@@ -103,7 +104,7 @@ struct SdCard {
 		top->sd_miso = (tx >> (7 - tx_bits)) & 1;
 		cs_prev = cs; sclk_prev = sclk;
 	}
-} sd;
+} sd, sd1;
 
 // ------------------------------------------------------------ UART (115200 @ 28.375 MHz)
 struct Uart {
@@ -165,6 +166,8 @@ int main(int argc, char **argv)
 	if (argc < 2) { fprintf(stderr, "usage: Vtb sd.img [max_ms] [aga]\n"); return 2; }
 	sd.img = fopen(argv[1], "r+b");
 	if (!sd.img) { perror(argv[1]); return 2; }
+	sd1.which = 1;
+	if (getenv("SD1")) { sd1.img = fopen(getenv("SD1"), "r+b"); if (!sd1.img) { perror(getenv("SD1")); return 2; } }
 	double max_ms = argc > 2 ? atof(argv[2]) : 3000;
 
 	top = new Vtb;
@@ -187,7 +190,8 @@ int main(int argc, char **argv)
 		}
 		sys_cycles++;
 		if (sys_cycles == 64) top->reset = 0;
-		sd.tick(); uart.tick(); video.tick();
+		if (top->sd_cs_n && top->sd_cs1_n) top->sd_miso = 1;
+		sd.tick(); sd1.tick(); uart.tick(); video.tick();
 		hdmi.tick(top->tmds0, top->tmds1, top->tmds2, top->osd_rgb, top->osd_de, top->osd_vs);
 		if (top->pcm_ce) {                          // 48 kHz test tone: sawtooth on the left channel
 			pcm_count++;

@@ -79,7 +79,6 @@ module amiganext_top
 	output        flash_cs_n_o
 );
 
-assign sd_cs1_n_o   = 1'b1;
 assign audioint_o   = 1'b0;
 assign esp_tx_o     = 1'b1;
 assign esp_cts_n_o  = 1'b1;
@@ -145,6 +144,7 @@ amiganext_core core
 	.sram_ub_n   (ram_ub_n_o),
 	.sram_lb_n   (ram_lb_n_o),
 	.sd_cs_n     (sd_cs0_n_o),
+	.sd_cs1_n    (sd_cs1_n_o),
 	.sd_sclk     (sd_sclk_o),
 	.sd_mosi     (sd_mosi_o),
 	.sd_miso     (sd_miso_i),

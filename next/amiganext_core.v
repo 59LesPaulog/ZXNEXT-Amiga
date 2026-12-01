@@ -21,7 +21,8 @@ module amiganext_core
 	output        sram_lb_n,
 
 	// SD card
-	output        sd_cs_n,
+	output        sd_cs_n,           // SD0
+	output        sd_cs1_n,          // SD1 (the Next's second card)
 	output        sd_sclk,
 	output        sd_mosi,
 	input         sd_miso,
@@ -485,6 +486,11 @@ end
 
 // ------------------------------------------------------------------ control CPU
 
+// the control CPU's SD port reaches either card (SPI shared, own selects)
+wire soc_sd_cs_n, soc_sd_card;
+assign sd_cs_n  = soc_sd_cs_n |  soc_sd_card;
+assign sd_cs1_n = soc_sd_cs_n | ~soc_sd_card;
+
 host_soc #(.FW_HEX("fw.hex")) soc
 (
 	.clk            (clk_sys),
@@ -500,7 +506,8 @@ host_soc #(.FW_HEX("fw.hex")) soc
 	.kbd_mouse_type (kbd_mouse_type),
 	.kbd_mouse_level(kbd_mouse_level),
 	.mouse_buttons  (mouse_buttons),
-	.sd_cs_n        (sd_cs_n),
+	.sd_cs_n        (soc_sd_cs_n),
+	.sd_card        (soc_sd_card),
 	.sd_sclk        (sd_sclk),
 	.sd_mosi        (sd_mosi),
 	.sd_miso        (sd_miso),
@@ -581,6 +588,26 @@ endfunction
 wire [1:0] sl_mode = sl_odd ? video_cfg[1:0] : 2'd0;
 wire [7:0] sl_r = sl_dim(ld_r, sl_mode), sl_g = sl_dim(ld_g, sl_mode), sl_b = sl_dim(ld_b, sl_mode);
 
+// 15 kHz RGB (misc[1]): the menu goes on the Amiga's own signal instead of
+// the line-doubled one (HDMI shows nothing useful meanwhile).  Registered.
+reg [23:0] osdi_rgb = 0;
+reg        osdi_de = 0, osdi_vs = 0, osdi_hs = 0, rgb15_sel = 0;
+always @(posedge clk_sys) begin
+	rgb15_sel <= misc[1];
+	if (rgb15_sel) begin
+		osdi_rgb <= {red, green, blue};
+		osdi_de  <= ~(hblank | vblank);
+		osdi_vs  <= ~vs_n;
+		osdi_hs  <= ~hs_n;
+	end
+	else begin
+		osdi_rgb <= {sl_r, sl_g, sl_b};
+		osdi_de  <= ld_de;
+		osdi_vs  <= ~ld_vs_n;
+		osdi_hs  <= ~ld_hs_n;
+	end
+end
+
 osd osd
 (
 	.clk_sys   (clk_sys),
@@ -588,12 +615,10 @@ osd osd
 	.io_strobe (io_strobe),
 	.io_din    (io_din),
 	.clk_video (clk_sys),
-	// 15 kHz RGB (misc[1]): the menu goes on the Amiga's own signal instead
-	// of the line-doubled one (HDMI shows nothing useful meanwhile)
-	.din       (misc[1] ? {red, green, blue} : {sl_r, sl_g, sl_b}),
-	.de_in     (misc[1] ? ~(hblank | vblank) : ld_de),
-	.vs_in     (misc[1] ? ~vs_n : ~ld_vs_n),
-	.hs_in     (misc[1] ? ~hs_n : ~ld_hs_n),
+	.din       (osdi_rgb),
+	.de_in     (osdi_de),
+	.vs_in     (osdi_vs),
+	.hs_in     (osdi_hs),
 	.dout      (osd_rgb_i),
 	.de_out    (osd_de),
 	.vs_out    (osd_vs),
