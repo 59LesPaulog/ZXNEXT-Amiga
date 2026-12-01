@@ -156,7 +156,11 @@ Disks are writable unless the file is read-only on the card.
 **Hard disks.** Pick an `.hdf` on DH0 or DH1, which restarts the Amiga. RDB
 images and plain partition images both work, up to about 2 GB.
 
-- Hard disks need Kickstart 2.0 or later; 3.1 is the usual choice. 1.3 cannot boot from them.
+- Hard disks need a Kickstart with the A600/A1200 IDE driver: on the A500 core use the
+  A600 ROM (2.05 or 3.1 A600, e.g. `kick31.rom` with the A600 machine preset); on the AGA
+  core the A1200 3.1 ROM. Kickstart 1.3 and the A500/A2000 3.1 ROM cannot boot from them.
+- Images whose filesystem is not in the Kickstart (PFS3, SFS) need an RDB with the
+  filesystem stored in it.
 - For WHDLoad games, build the hard disk image on a PC (for example with WinUAE):
   install Workbench and WHDLoad, unpack the `.lha` archives onto it, then copy the `.hdf` to `/amiga/`.
 
