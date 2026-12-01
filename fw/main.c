@@ -329,7 +329,9 @@ static void set_video(void)
 static void next_cfg_load(void)
 {
 	FIL f; UINT n;
-	if (f_open(&f, "0:/machines/next/config.ini", FA_READ) != FR_OK) return;   // the Next's boot card
+	// on whichever card the Next keeps its settings (SD0 first, then SD1)
+	if (f_open(&f, "0:/machines/next/config.ini", FA_READ) != FR_OK &&
+	    f_open(&f, "1:/machines/next/config.ini", FA_READ) != FR_OK) { printf_("next: no config.ini\n"); return; }
 	char *data = (char *)scratch;
 	f_read(&f, data, sizeof(scratch) - 1, &n);
 	data[n] = 0;

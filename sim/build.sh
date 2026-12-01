@@ -46,6 +46,7 @@ if [ ! -x build/mkimg ]; then
   gcc -O1 -Ibuild/hostfat -o build/mkimg mkimg.c build/hostfat/ff.c build/hostfat/ffunicode.c
 fi
 NEXTF=""; if [ -n "$NEXTCFG" ]; then printf '%s\r\n' "$NEXTCFG" > build/next_config.ini; NEXTF="/machines/next/config.ini=build/next_config.ini"; fi
+if [ -n "$NEXTCFG_FILE" ]; then cp "$NEXTCFG_FILE" build/next_config.ini; NEXTF="/machines/next/CONFIG.INI=build/next_config.ini"; fi
 ./build/mkimg build/sd.img 64 /amiga/kick.rom=build/kick.rom /amiga/test.adf=build/test.adf /amiga/test.hdf=build/test.hdf /amiga/amiganext.cfg=build/amiganext.cfg /amiga/amiganext_aga.cfg=build/amiganext.cfg $NEXTF >/dev/null
 cp $ROOT/fw/build_sim/fw.hex build/fw.hex
 cp $ROOT/rtl/fx68k/*.mem build/
