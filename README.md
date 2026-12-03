@@ -1,4 +1,4 @@
-# AmigaNext: Amiga cores for the ZX Spectrum Next KS3
+# AmigaNext: Amiga cores for the ZX Spectrum Next KS2 and KS3
 
 AmigaNext turns a ZX Spectrum Next KS3 (board Issue 5) into a Commodore Amiga.
 It is a port of MiSTer's Minimig core, by Mike Cottrell. This is version 0.12.15.
