@@ -9,6 +9,8 @@ CFLAGS  := $(TARGET) -Os -ffreestanding -fno-common -fno-strict-aliasing -ffunct
 SRCS    := main.c lib.c sd.c fdd.c osd.c input.c ide.c cdimg.c cd32.c fatfs/ff.c fatfs/ffunicode.c
 B       ?= build
 OBJS    := $(patsubst %.c,$(B)/%.o,$(SRCS)) $(B)/start.o
+# the menu and input code are built for size: the control CPU's RAM is nearly full
+$(B)/main.o $(B)/input.o: CFLAGS := $(subst -Os,-Oz,$(CFLAGS))
 
 all: $(B)/fw.hex
 

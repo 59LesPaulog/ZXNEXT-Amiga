@@ -348,6 +348,8 @@ const char *amiga_key_name(uint8_t code)
 static uint8_t joymap[JI_COUNT] = { 0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF };
 static int     joymap_port;
 static uint16_t joy_prev;
+static uint32_t joymask_base;        // JOY_MASK for the key mappings
+static int      pad_hide;            // pads hidden from the Amiga (menu open, or buttons still held after it)
 
 void input_set_joymap(const uint8_t *map, int port)
 {
@@ -359,18 +361,56 @@ void input_set_joymap(const uint8_t *map, int port)
 	joy_prev = 0;
 	uint32_t mask = 0;
 	for (int i = 0; i < JI_COUNT; i++) if (joymap[i] != JOYMAP_NONE) mask |= 1u << i;
-	JOY_MASK = port ? mask << 11 : mask;   // the Amiga no longer sees mapped inputs as joystick
+	joymask_base = port ? mask << 11 : mask;   // the Amiga no longer sees mapped inputs as joystick
+	if (!pad_hide) JOY_MASK = joymask_base;
 }
 
 static void joymap_poll(void)
 {
 	uint16_t j = (JOY_RAW >> (joymap_port ? 11 : 0)) & 0x7FF;
-	if (osd_visible()) j = 0;              // the menu has the controls
+	if (osd_visible() || pad_hide) j = 0;  // the menu has the controls
 	uint16_t ch = j ^ joy_prev;
 	if (!ch) return;
 	for (int i = 0; i < JI_COUNT; i++)
 		if (((ch >> i) & 1) && joymap[i] != JOYMAP_NONE) amiga_key(joymap[i], (j >> i) & 1);
 	joy_prev = j;
+}
+
+// ------------------------------------------------------------ Mega Drive pad in the menu
+// Start + Z on a 6-button pad (either port; Mode works as Start) opens and
+// closes the menu.  While it is open the pads drive it: D-pad moves (held, it
+// repeats), fire 1 (B) selects, fire 2 (C) goes back (Esc), as in the other
+// Next cores; a 2-button joystick works the same.  The Amiga sees nothing from
+// the pads while the menu is open, nor afterwards until every button is up.
+#define PB(i) (1u << (i))
+static uint16_t pad_prev;
+static uint32_t pad_rep_t;
+static int      pad_rep_k;
+
+static void pad_poll(void)
+{
+	uint32_t raw = JOY_RAW;
+	uint16_t p = (uint16_t)((raw | (raw >> 11)) & 0x7FF);
+	uint16_t pressed = p & ~pad_prev;
+	int combo = (p & PB(JI_START)) && (p & PB(JI_Z));
+	pad_prev = p;
+	if (combo && (pressed & (PB(JI_START) | PB(JI_Z)))) hotkey_menu = 1;
+	if (osd_visible() || combo) {
+		if (!pad_hide) { pad_hide = 1; JOY_MASK = 0x3FFFFF; }
+		if (!osd_visible() || combo) { pad_rep_k = 0; return; }
+		static const uint8_t dir_bit[4] = { JI_UP, JI_DOWN, JI_LEFT, JI_RIGHT };
+		static const uint16_t dir_key[4] = { MK_UP, MK_DOWN, MK_LEFT, MK_RIGHT };
+		int held = 0;
+		for (int i = 0; i < 4; i++) {
+			if (pressed & PB(dir_bit[i])) { menu_push(dir_key[i]); pad_rep_k = dir_key[i]; pad_rep_t = millis() + 400; }
+			if ((p & PB(dir_bit[i])) && dir_key[i] == pad_rep_k) held = 1;
+		}
+		if (!held) pad_rep_k = 0;
+		else if ((int32_t)(millis() - pad_rep_t) >= 0) { menu_push(pad_rep_k); pad_rep_t = millis() + 110; }
+		if (pressed & PB(JI_FIRE1)) menu_push(MK_ENTER);                 // fire 1 / B
+		if (pressed & PB(JI_FIRE2)) menu_push(MK_ESC);                   // fire 2 / C
+	}
+	else if (pad_hide && !p) { pad_hide = 0; JOY_MASK = joymask_base; }
 }
 
 // ------------------------------------------------------------ public
@@ -389,5 +429,6 @@ void input_poll(void)
 	while ((v = PS2_MOUSE) & 0x100) ps2_byte(1, (uint8_t)v);
 	membrane_poll();
 	buttons_poll();
+	pad_poll();
 	joymap_poll();
 }

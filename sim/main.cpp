@@ -28,12 +28,19 @@ struct SdCard {
 	int wr_state = 0; uint32_t wr_lba = 0; int wr_count = 0; uint8_t wr_buf[512];
 	uint64_t reads = 0, writes = 0;
 	bool mb = false; uint32_t mb_lba = 0;           // CMD18 multi-block read in progress
+	bool bad_crc() { const char *e = getenv("SD_BADCRC"); return e && reads < (uint64_t)atoi(e); }   // test: first N blocks arrive damaged
+	void queue_crc(const uint8_t *b) {
+		uint16_t c = 0;
+		for (int i = 0; i < 512; i++) { c ^= b[i] << 8; for (int k = 0; k < 8; k++) c = (c & 0x8000) ? (c << 1) ^ 0x1021 : c << 1; }
+		if (bad_crc()) c ^= 1;
+		queue(c >> 8); queue(c & 0xFF);
+	}
 	void queue_block(uint32_t lba) {
 		queue(0xFF); queue(0xFE);
 		uint8_t b[512]; memset(b, 0, 512);
 		fseek(img, (long)lba * 512, SEEK_SET); if (fread(b, 1, 512, img) != 512) {}
 		for (int i = 0; i < 512; i++) queue(b[i]);
-		queue(0x12); queue(0x34);
+		queue_crc(b);
 		reads++;
 	}
 
@@ -56,7 +63,7 @@ struct SdCard {
 			uint8_t b[512]; memset(b, 0, 512);
 			fseek(img, (long)arg * 512, SEEK_SET); if (fread(b, 1, 512, img) != 512) {}
 			for (int i = 0; i < 512; i++) queue(b[i]);
-			queue(0x12); queue(0x34);
+			queue_crc(b);
 			reads++;
 			break; }
 		case 18: queue(0x00); mb = true; mb_lba = arg; queue_block(mb_lba++); break;

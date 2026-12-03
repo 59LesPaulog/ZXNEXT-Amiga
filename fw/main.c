@@ -14,13 +14,14 @@
 #include "cdimg.h"
 #include "cd32.h"
 
-#define VERSION "AmigaNext 0.12.7"
+#define VERSION "AmigaNext 0.12.15"
 
 static FATFS fs[2];
 static int sd_mounted;           // a card is mounted
 static int card_ok[2];           // SD0 (the card the Next boots from), SD1
 static int home_card;            // the card with /amiga: the default drive
-static uint8_t buf[512];
+// a sector for send_file, in scratch above the Kickstart key
+#define kbuf (scratch + 2560)
 static uint8_t misc_shadow;
 
 static int atoi_(const char *v)
@@ -203,22 +204,22 @@ static void cfg_sanitise(void)
 }
 
 // ------------------------------------------------------------ Kickstart
-#define romkey scratch            // up to 3 KB
+#define romkey scratch            // up to 2560 bytes (kbuf sits above)
 static int keysize;
 
 static void send_file(FIL *f, const uint8_t *key, int ksize, uint32_t address, int blocks)
 {
 	int keyidx = 0; UINT n;
-	if (ksize) f_read(f, buf, 0xB, &n);                 // skip Amiga Forever header
+	if (ksize) f_read(f, kbuf, 0xB, &n);                 // skip Amiga Forever header
 	for (int i = 0; i < blocks; i++) {
-		memset(buf, 0, 512);
-		f_read(f, buf, 512, &n);
-		if (ksize) for (int j = 0; j < 512; j++) { buf[j] ^= key[keyidx++]; if (keyidx >= ksize) keyidx -= ksize; }
+		memset(kbuf, 0, 512);
+		f_read(f, kbuf, 512, &n);
+		if (ksize) for (int j = 0; j < 512; j++) { kbuf[j] ^= key[keyidx++]; if (keyidx >= ksize) keyidx -= ksize; }
 		uint32_t adr = address + i * 512;
 		EnableIO();
 		spi8(UIO_MM2_WR);
 		spi8(adr); spi8(adr >> 8); spi8(adr >> 16); spi8(adr >> 24);
-		for (int j = 0; j < 512; j++) spi8(buf[j]);
+		for (int j = 0; j < 512; j++) spi8(kbuf[j]);
 		DisableIO();
 	}
 }
@@ -230,7 +231,7 @@ static int upload_kickstart(const char *name)
 	for (int d = 0; d < 3; d++) {
 		char p[64]; snprintf_(p, sizeof(p), "%s/rom.key", search_dirs[d]);
 		if (f_open(&f, p, FA_READ) == FR_OK) {
-			if (f_size(&f) <= sizeof(romkey)) { f_read(&f, romkey, f_size(&f), &n); keysize = n; }
+			if (f_size(&f) <= 2560) { f_read(&f, romkey, f_size(&f), &n); keysize = n; }
 			f_close(&f);
 			break;
 		}
@@ -410,6 +411,108 @@ static void set_cd(const char *path)
 	cd32_set_cd(cd_path);
 }
 
+// ------------------------------------------------------------ changes that wait for Apply
+// The main menu's machine lines (machine, Kickstart, chipset, memory, CPU)
+// and the hard disks restart the Amiga, so they are not acted on one at a
+// time: the menu edits a draft, and "Apply changes and reset" does it all at
+// once.  Leaving the menu without Apply drops the draft.  The menu code works
+// on the usual variables: the draft is swapped in around it.
+static struct {
+	int     machine;
+	uint8_t chipset, chipram, extram, cputype;
+	char    kick[PATH_LEN];
+	uint8_t cd32;
+	char    cd32_kick[PATH_LEN];
+	char    hd[2][PATH_LEN];
+} draft;
+static int pending;                 // the draft differs from what is running
+
+// mode 0: draft = running, 1: swap the two, 2: only compare; 1 = they differed
+static int dx(void *a, void *b, int n, int mode)
+{
+	uint8_t *p = a, *q = b; int diff = 0;
+	for (; n--; p++, q++) {
+		uint8_t t = *q;
+		if (t != *p) diff = 1;
+		if (mode != 2) { *q = *p; if (mode == 1) *p = t; }
+	}
+	return diff;
+}
+
+static int draft_xfer(int mode)
+{
+	int diff = dx(&machine, &draft.machine, sizeof(machine), mode);
+	diff |= dx(&chipset, &draft.chipset, 1, mode);
+	diff |= dx(&chipram, &draft.chipram, 1, mode);
+	diff |= dx(&extram,  &draft.extram,  1, mode);
+	diff |= dx(&cputype, &draft.cputype, 1, mode);
+	diff |= dx(kick_path, draft.kick, PATH_LEN, mode);
+	diff |= dx(&cd32, &draft.cd32, 1, mode);
+	diff |= dx(cd32_kick, draft.cd32_kick, PATH_LEN, mode);
+	diff |= dx(hd_path, draft.hd, sizeof(hd_path), mode);
+	return diff;
+}
+
+// a pointer into one of the swapped names, once they are swapped back
+static const char *draft_ptr(const char *p)
+{
+	if (!p) return p;
+	if (p >= kick_path && p < kick_path + PATH_LEN) return draft.kick + (p - kick_path);
+	if (p >= cd32_kick && p < cd32_kick + PATH_LEN) return draft.cd32_kick + (p - cd32_kick);
+	if (p >= hd_path[0] && p < hd_path[0] + 2 * PATH_LEN) return draft.hd[0] + (p - hd_path[0]);
+	return p;
+}
+
+static int  draft_cd32(void) { return pending ? draft.cd32 : cd32; }
+static int  hd_loaded(int u) { return pending ? draft.hd[u][0] != 0 : ide_present(u); }
+static void draft_hd(int unit, const char *path)
+{
+	strlcpy_(draft.hd[unit], path ? path : "", PATH_LEN);
+	pending = draft_xfer(2);
+}
+
+static void apply_pending(void)
+{
+	int reload = machine != draft.machine || strcmp(kick_path, draft.kick) != 0;
+	int hdch[2];
+	reload |= cd32 != draft.cd32 || strcmp(cd32_kick, draft.cd32_kick) != 0;
+	for (int u = 0; u < 2; u++) hdch[u] = strcmp(hd_path[u], draft.hd[u]) != 0;
+	draft_xfer(1);                    // the draft is now what runs
+	pending = 0;
+	cfg_sanitise();
+	set_misc();
+	for (int u = 0; u < 2; u++) if (hdch[u]) ide_open(u, hd_path[u]);
+	if (cd32 && cd_path[0] && !cd_mounted()) set_cd(cd_path);
+	apply_config(reload);
+	cfg_save();
+	draft_xfer(0);
+}
+
+// ------------------------------------------------------------ scrolling names
+// A name too long for its place on the selected line scrolls: a pause, then a
+// column every 180 ms to the end, a pause, and back to the start.
+static const char *sc_text;
+static int sc_line = -1, sc_col, sc_width, sc_len, sc_off;
+static uint32_t sc_t;
+
+static void scroll_set(int line, int col, int width, const char *s)
+{
+	int n = strlen(s);
+	if (n <= width || width < 4) return;
+	sc_line = line; sc_col = col; sc_width = width; sc_text = s; sc_len = n; sc_off = 0;
+	sc_t = millis() + 1000;
+}
+
+static void menu_tick(void)
+{
+	if (sc_line < 0 || !sc_text || (int32_t)(millis() - sc_t) < 0) return;
+	int max = sc_len - sc_width;
+	if (sc_off >= max) { sc_off = 0; sc_t = millis() + 1000; }
+	else { sc_off++; sc_t = millis() + (sc_off >= max ? 1200 : 180); }
+	osd_field(sc_line, sc_col, sc_width, sc_text + sc_off);
+	osd_update();
+}
+
 // ------------------------------------------------------------ menu
 enum { M_MAIN, M_FILES, M_OPTS, M_VIDEO };
 // file targets: 0/1 = DF0/DF1, 2 = Kickstart, 3/4 = HD0/HD1
@@ -418,7 +521,11 @@ static int menu_mode, menu_sel, menu_top, file_target;
 static char cur_dir[128] = "/amiga";
 
 #define MAX_FILES 256
-static char  name_pool[4096];       // full long names, packed: a cut name can't be opened
+// full long names, packed (a cut name can't be opened), in the 4 KB scratch
+// buffer: its other users (settings file, Kickstart key, CD cue sheet, CD32
+// save memory) never run while a file list is on screen (scratch_names)
+#define name_pool ((char *)scratch)
+#define NAME_POOL_SIZE 4096
 static int   pool_used;
 static char *file_names[MAX_FILES];
 static uint8_t file_isdir[MAX_FILES];
@@ -427,7 +534,7 @@ static int file_count;
 static int add_file(const char *name, int dir)
 {
 	int n = strlen(name) + 1;
-	if (file_count >= MAX_FILES || pool_used + n > (int)sizeof(name_pool)) return 0;
+	if (file_count >= MAX_FILES || pool_used + n > NAME_POOL_SIZE) return 0;
 	file_names[file_count] = name_pool + pool_used;
 	memcpy(name_pool + pool_used, name, n);
 	pool_used += n;
@@ -448,6 +555,7 @@ static int is_card_name(const char *n) { return (n[0] == '0' || n[0] == '1') && 
 static void scan_dir(void)
 {
 	DIR d; FILINFO fi;
+	scratch_names = 1;
 	file_count = 0; pool_used = 0;
 	if (!at_root(cur_dir)) add_file("..", 1);
 	else if (card_ok[0] && card_ok[1]) {
@@ -463,7 +571,7 @@ static void scan_dir(void)
 		const char *ext = strrchr(fi.fname, '.');
 		int match = ext && !strcasecmp(ext, want);
 		if (file_target == T_CD && ext && !strcasecmp(ext, ".iso")) match = 1;
-		if (file_target == T_KICK && cd32 && ext && !strcasecmp(ext, ".cd32")) match = 1;   // kick40060.CD32
+		if (file_target == T_KICK && draft_cd32() && ext && !strcasecmp(ext, ".cd32")) match = 1;   // kick40060.CD32
 		if (!dir && !match) continue;
 		if (!add_file(fi.fname, dir)) break;
 	}
@@ -481,7 +589,7 @@ static void scan_dir(void)
 	// a loaded drive gets an eject line at the top (works from a joypad too)
 	int loaded = file_target == T_CD ? cd_path[0] != 0 :
 	             file_target <= T_DF1 ? df[file_target].status != 0 :
-	             file_target >= T_HD0 ? ide_present(file_target - T_HD0) : 0;
+	             file_target >= T_HD0 ? hd_loaded(file_target - T_HD0) : 0;
 	if (loaded && file_count < MAX_FILES) {
 		static char ej[] = "<< Eject >>";
 		for (int i = file_count; i > 0; i--) { file_names[i] = file_names[i - 1]; file_isdir[i] = file_isdir[i - 1]; }
@@ -496,6 +604,21 @@ enum { VI_SCAN, VI_FIT, VI_HPOS, VI_VGA, VI_BOXES, VID_ITEMS };
 static const char *const scan_names[4] = { "off", "light (25%)", "medium (50%)", "dark (75%)" };
 static const char *const ji_names[JI_COUNT] = { "Right", "Left", "Down", "Up", "Fire 1 (B)", "Fire 2 (C)", "Pad X", "Pad A", "Pad Z", "Pad Y", "Pad Start" };
 static int capture_item = -1;
+
+// a main menu line whose value is a file name: it scrolls when selected
+static void item_name(int l, const char *icon, const char *label, const char *value, int sel)
+{
+	int lc = strlen(label);
+	osd_item(l, icon, label, value, sel, 0);
+	if (sel) scroll_set(l, 4 + lc, 27 - lc, value);
+}
+
+// (with a draft waiting, hd_path is the draft's: see draw_menu)
+static const char *hd_label(int u)
+{
+	if (pending) return hd_path[u][0] ? basename_(hd_path[u]) : "none";
+	return ide_present(u) ? basename_(ide_name(u)) : "none";
+}
 
 // title bar: the page name on the left, the core on the right
 static void draw_title(const char *page)
@@ -523,22 +646,26 @@ static void draw_menu(void)
 {
 	char v[40];
 	osd_clear();
+	sc_line = -1; sc_text = 0;
+	if (menu_mode != M_FILES) scratch_names = 0;
 	if (menu_mode == M_MAIN) {
 		draw_title(0);
+		int live_cd32 = cd32;             // the drive lines act at once, on what is running
+		if (pending) draft_xfer(1);       // the rest shows the choices waiting for Apply
 		for (int i = 0; i < MAIN_ITEMS; i++) {
 			int sel = i == menu_sel, l = 1 + i;
 			switch (i) {
-			case MI_DF0: osd_item(l, IC_FLOPPY, "DF0", df[0].status ? basename_(df[0].name) : "empty", sel, 0); break;
+			case MI_DF0: item_name(l, IC_FLOPPY, "DF0", df[0].status ? basename_(df[0].name) : "empty", sel); break;
 			case MI_DF1:
-				if (cd32) osd_item(l, IC_CD, "CD", cd_path[0] ? basename_(cd_path) : "empty", sel, 0);
-				else      osd_item(l, IC_FLOPPY, "DF1", df[1].status ? basename_(df[1].name) : "empty", sel, 0);
+				if (live_cd32) item_name(l, IC_CD, "CD", cd_path[0] ? basename_(cd_path) : "empty", sel);
+				else           item_name(l, IC_FLOPPY, "DF1", df[1].status ? basename_(df[1].name) : "empty", sel);
 				break;
-			case MI_HD0: osd_item(l, IC_HDD, "DH0", ide_present(0) ? basename_(ide_name(0)) : "none", sel, 0); break;
-			case MI_HD1: osd_item(l, IC_HDD, "DH1", ide_present(1) ? basename_(ide_name(1)) : "none", sel, 0); break;
+			case MI_HD0: item_name(l, IC_HDD, "DH0", hd_label(0), sel); break;
+			case MI_HD1: item_name(l, IC_HDD, "DH1", hd_label(1), sel); break;
 			case MI_MACHINE: osd_item(l, IC_MACHINE, "Machine", machine_name(), sel, 1); break;
 			case MI_KICK: {
 				const char *kp = cd32 ? cd32_kick : kick_path;
-				osd_item(l, IC_KICK, "Kickstart", kp[0] ? basename_(kp) : "none", sel, 0);
+				item_name(l, IC_KICK, "Kickstart", kp[0] ? basename_(kp) : "none", sel);
 				break; }
 			case MI_CHIP:    osd_item(l, IC_CHIPSET, "Chipset", chipset_name(), sel, 1); break;
 			case MI_CHIPRAM: osd_item(l, IC_RAM, "Chip RAM", chipram_names[chipram], sel, 1); break;
@@ -546,8 +673,8 @@ static void draw_menu(void)
 			case MI_CPU:     osd_item(l, IC_CPU, "CPU", aga_build ? cpu_names[cputype] : "68000 exact", sel, aga_build); break;
 			case MI_VIDEO:   osd_item(l, IC_VIDEO, "Video", "\x1f", sel, 0); break;
 			case MI_OPTS:    osd_item(l, IC_JOYSTICK, "Controls and audio", "\x1f", sel, 0); break;
-			case MI_RESET:   osd_item(l, IC_RESET, "Reset Amiga", 0, sel, 0); break;
-			case MI_EXIT:    osd_item(l, IC_EXIT, "Exit menu", 0, sel, 0); break;
+			case MI_RESET:   osd_item(l, IC_RESET, pending ? "Apply changes and reset" : "Reset Amiga", 0, sel, 0); break;
+			case MI_EXIT:    osd_item(l, IC_EXIT, pending ? "Exit without applying" : "Exit menu", 0, sel, 0); break;
 			}
 		}
 		// group the lines: drives, machine, pages, actions
@@ -561,9 +688,11 @@ static void draw_menu(void)
 			else snprintf_(v, sizeof(v), "IDE %u cmds 0 errs  Del eject", (unsigned)c);
 			draw_footer(v, e != 0);
 		}
-		else if (menu_sel <= MI_HD1) draw_footer(cd32 && menu_sel == MI_DF1 ? "Enter choose CD   Del eject" : "Enter choose   Del eject", 0);
-		else if (menu_sel >= MI_MACHINE && menu_sel <= MI_CPU && menu_sel != MI_KICK) draw_footer("\x1e \x1f change   Esc close", 0);
+		else if (menu_sel <= MI_HD1) draw_footer(live_cd32 && menu_sel == MI_DF1 ? "Enter choose CD   Del eject" : "Enter choose   Del eject", 0);
+		else if (menu_sel >= MI_MACHINE && menu_sel <= MI_CPU && menu_sel != MI_KICK) draw_footer(pending ? "\x1e \x1f change   Apply when done" : "\x1e \x1f change   Esc close", 0);
+		else if (pending) draw_footer(menu_sel == MI_RESET ? "Enter apply and reset" : "Changes wait for Apply", 0);
 		else draw_footer("Enter select   Esc close", 0);
+		if (pending) { draft_xfer(1); sc_text = draft_ptr(sc_text); }
 	}
 	else if (menu_mode == M_VIDEO) {
 		draw_title("Video");
@@ -608,7 +737,9 @@ static void draw_menu(void)
 			                 file_target == T_CD ? IC_CD : file_target >= T_HD0 ? IC_HDD : file_target == T_KICK ? IC_KICK : IC_FLOPPY;
 			const char *nm = file_isdir[n] == 2 ? "Eject" : !strcmp(file_names[n], "..") ? "Parent folder" :
 			                 is_card_name(file_names[n]) ? (file_names[n][0] == '0' ? "SD card 0" : "SD card 1") : file_names[n];
-			osd_item(2 + i, ic, nm, 0, n == menu_sel, 0);
+			strlcpy_(v, nm, 29);                 // 28 columns; a longer name scrolls when selected
+			osd_item(2 + i, ic, v, 0, n == menu_sel, 0);
+			if (n == menu_sel) scroll_set(2 + i, 3, 28, nm);
 		}
 		osd_scrollbar(2, 13, menu_top, 13, file_count);
 		// where we are, as a dim line under the title
@@ -636,11 +767,12 @@ static void menu_open(void)
 	input_release_all();
 	ide_log_save();
 	menu_mode = M_MAIN; menu_sel = 0;
+	draft_xfer(0); pending = 0;
 	osd_show(1);
 	draw_menu();
 }
 
-static void menu_close(void) { osd_show(0); }
+static void menu_close(void) { pending = 0; scratch_names = 0; osd_show(0); }   // a draft not applied is dropped
 
 // hard disk change: reopen the image and restart the Amiga with the new IDE config
 static void set_hd(int unit, const char *path)
@@ -668,6 +800,7 @@ static int find_named_kick(const char *const *names, char *out)
 	return 0;
 }
 
+// (edits only: nothing reaches the Amiga before Apply)
 static void apply_preset(int m)
 {
 	const preset_t *pr = &presets[m];
@@ -680,10 +813,6 @@ static void apply_preset(int m)
 	if (!cd32 && !find_named_kick(pr->kicks, kick_path))
 		printf_("machine: no %s Kickstart found, keeping %s\n", pr->name, kick_path);
 	cfg_sanitise();
-	set_misc();
-	if (cd32 && cd_path[0] && !cd_mounted()) set_cd(cd_path);
-	apply_config(1);
-	cfg_save();
 }
 
 static void menu_key(int k)
@@ -697,9 +826,12 @@ static void menu_key(int k)
 			// Backspace/Delete on a drive line removes the disk
 			if (menu_sel == MI_DF1 && cd32) { set_cd(0); cfg_save(); }
 			else if (menu_sel == MI_DF0 || menu_sel == MI_DF1) { EjectFloppy(&df[menu_sel]); cfg_save(); }
-			if (menu_sel == MI_HD0 || menu_sel == MI_HD1) set_hd(menu_sel - MI_HD0, 0);
+			if (menu_sel == MI_HD0 || menu_sel == MI_HD1) draft_hd(menu_sel - MI_HD0, 0);
 			break;
-		case MK_LEFT: case MK_RIGHT: case MK_ENTER:
+		case MK_LEFT: case MK_RIGHT: case MK_ENTER: {
+			// the machine lines change the draft, which waits for Apply
+			int cfg_line = menu_sel == MI_MACHINE || menu_sel == MI_CHIP || menu_sel == MI_CHIPRAM || menu_sel == MI_EXTRAM || menu_sel == MI_CPU;
+			if (cfg_line) draft_xfer(1);
 			switch (menu_sel) {
 			case MI_DF0: case MI_DF1: if (k == MK_ENTER) open_files(menu_sel == MI_DF0 ? T_DF0 : cd32 ? T_CD : T_DF1); break;
 			case MI_HD0: case MI_HD1: if (k == MK_ENTER) open_files(menu_sel == MI_HD0 ? T_HD0 : T_HD1); break;
@@ -709,30 +841,33 @@ static void menu_key(int k)
 				if (m < -1) m = npresets - 1;
 				if (m >= npresets) m = -1;
 				if (m >= 0) apply_preset(m);
-				else { machine = -1; cfg_save(); }
+				else machine = -1;
 				break; }
 			case MI_KICK: if (k == MK_ENTER) open_files(T_KICK); break;
 			case MI_CHIP: {
 				// OCS -> ECS -> AGA -> CD32 (AGA build) -> OCS
-				int was = cd32;
 				machine = -1;
 				if (cd32) { cd32 = 0; chipset = 0x00; }
 				else if (chipset == 0x10) { cd32 = 1; extram = 0; }
 				else chipset = chipset == 0x00 ? 0x08 : aga_build ? 0x10 : 0x00;
 				cfg_sanitise();
-				set_misc();
-				if (cd32 && cd_path[0] && !cd_mounted()) set_cd(cd_path);
-				apply_config(was != cd32);   // CD32 has its own Kickstart
-				cfg_save(); break; }
-			case MI_CHIPRAM: if (cd32) break; machine = -1; chipram = (chipram + 1) & 3; apply_config(0); cfg_save(); break;
-			case MI_EXTRAM:  if (cd32) break; machine = -1; extram = (extram + 1) % (aga_build ? 4 : 3); apply_config(0); cfg_save(); break;
-			case MI_CPU:     if (aga_build) { machine = -1; cputype = (cputype + 1) & 3; apply_config(0); cfg_save(); } break;
+				break; }
+			case MI_CHIPRAM: if (cd32) break; machine = -1; chipram = (chipram + 1) & 3; break;
+			case MI_EXTRAM:  if (cd32) break; machine = -1; extram = (extram + 1) % (aga_build ? 4 : 3); break;
+			case MI_CPU:     if (aga_build) { machine = -1; cputype = (cputype + 1) & 3; } break;
 			case MI_OPTS: if (k == MK_ENTER || k == MK_RIGHT) { menu_mode = M_OPTS; menu_sel = 0; capture_item = -1; } break;
 			case MI_VIDEO: if (k == MK_ENTER || k == MK_RIGHT) { menu_mode = M_VIDEO; menu_sel = 0; } break;
-			case MI_RESET: amiga_reset(); menu_close(); return;
+			case MI_RESET:
+				if (pending) {
+					apply_pending();
+					if (!(cd32 ? cd32_kick[0] : kick_path[0])) break;   // no Kickstart: the menu says so
+				}
+				else amiga_reset();
+				menu_close(); return;
 			case MI_EXIT: menu_close(); return;
 			}
-			break;
+			if (cfg_line) { draft_xfer(1); pending = draft_xfer(2); }
+			break; }
 		}
 	}
 	else if (menu_mode == M_VIDEO) {
@@ -763,6 +898,7 @@ static void menu_key(int k)
 				input_set_joymap(keymap, !joyswap);
 				cfg_save();
 			}
+			else if (k == MK_ESC) { capture_item = -1; input_capture(0); }   // fire 2 / C on a pad: leave it as it was
 		}
 		else switch (k) {
 		case MK_UP:   menu_sel = (menu_sel + OPT_ITEMS - 1) % OPT_ITEMS; break;
@@ -798,7 +934,7 @@ static void menu_key(int k)
 			if (!file_count) break;
 			if (file_isdir[menu_sel] == 2) {   // eject
 				if (file_target == T_CD) set_cd(0);
-				else if (file_target >= T_HD0) { set_hd(file_target - T_HD0, 0); }
+				else if (file_target >= T_HD0) { draft_hd(file_target - T_HD0, 0); }
 				else EjectFloppy(&df[file_target]);
 				cfg_save();
 				menu_mode = M_MAIN;
@@ -822,15 +958,19 @@ static void menu_key(int k)
 				char path[PATH_LEN];
 				snprintf_(path, sizeof(path), "%s/%s", cur_dir, file_names[menu_sel]);
 				if (file_target == T_KICK) {
+					draft_xfer(1);
 					if (!cd32) machine = -1;
 					strlcpy_(cd32 ? cd32_kick : kick_path, path, PATH_LEN);
-					apply_config(1);
-					cfg_save();
+					draft_xfer(1); pending = draft_xfer(2);
 				}
 				else if (file_target == T_CD) { set_cd(path); cfg_save(); }
-				else if (file_target >= T_HD0) set_hd(file_target - T_HD0, path);
+				else if (file_target >= T_HD0) draft_hd(file_target - T_HD0, path);
 				else { InsertFloppy(&df[file_target], path); cfg_save(); }
 				menu_mode = M_MAIN;
+				if (pending) {                // more to choose, or Apply: back to the line it came from
+					menu_sel = file_target == T_KICK ? MI_KICK : file_target == T_CD ? MI_DF1 : file_target >= T_HD0 ? MI_HD0 + file_target - T_HD0 : file_target;
+					break;
+				}
 				menu_close();
 				return;
 			}
@@ -963,8 +1103,8 @@ int main(void)
 	spi_uio_cmd8(UIO_MM2_RST, SPI_RST_CPU | SPI_CPU_HLT);
 	osd_show(0);
 
-	// the saved floppy names, kept in the file list's pool: nothing lists files before the menu opens
-	char *df0 = name_pool, *df1 = name_pool + PATH_LEN;
+	// the saved floppy names, kept in two of the menu draft buffers until the disks are inserted
+	char *df0 = draft.kick, *df1 = draft.cd32_kick;   // (free until the menu first opens)
 	df0[0] = df1[0] = 0;
 	// both cards; the Amiga's files live on whichever has /amiga (SD0 first)
 	for (int tries = 0; tries < 3 && !card_ok[0]; tries++) {
@@ -1044,5 +1184,6 @@ int main(void)
 		if (input_take_menu_toggle()) { if (osd_visible()) menu_close(); else { menu_open(); if (cd32) cd32_menu_opened(); } }
 		if (input_take_reset()) amiga_reset();
 		if (osd_visible()) { int k; while ((k = input_menu_key())) menu_key(k); }
+		if (osd_visible()) menu_tick();
 	}
 }

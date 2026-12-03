@@ -12,6 +12,7 @@ void osd_print(int line, const char *s, int invert);   // invert: the selection 
 void osd_style(int line, int style);
 void osd_rule(int line);                               // thin line along the bottom of a text line
 void osd_item(int line, const char *icon, const char *label, const char *value, int sel, int arrows);
+void osd_field(int line, int col, int width, const char *s);   // part of a line (scrolling text)
 void osd_scrollbar(int first_line, int lines, int top, int shown, int total);
 void osd_update(void);
 void osd_show(int on);

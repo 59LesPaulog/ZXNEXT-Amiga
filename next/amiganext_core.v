@@ -468,7 +468,8 @@ next_joystick joy
 (
 	.clk  (clk_sys),
 	.p1(joy_pins[0]), .p2(joy_pins[1]), .p3(joy_pins[2]), .p4(joy_pins[3]), .p6(joy_pins[4]), .p9(joy_pins[5]),
-	.md_en(cd32_en | misc[5]),        // Mega Drive pad scan: CD32 mode, or extra pad buttons mapped to keys
+	.md_en(1'b1),                     // always scan as Mega Drive pads: wireless receivers (8BitDo M30)
+	                                  // only answer when pin 7 toggles; Atari sticks read the same
 	.sel  (joy_sel),
 	.p7   (joy_p7),
 	.joy_l(joy_l),
@@ -478,10 +479,9 @@ next_joystick joy
 );
 
 
-// joystick pin 7 carries the debug UART, except in CD32 mode where it is
-// the Mega Drive pad select
-wire soc_uart_tx;
-assign uart_tx = (cd32_en | misc[5]) ? joy_p7 : soc_uart_tx;
+// joystick pin 7 is always the Mega Drive pad select (it used to carry the
+// debug UART outside CD32 mode, which wireless pad receivers took as noise)
+assign uart_tx = joy_p7;
 
 reg [2:0] btn_s1, btn_s2;
 always @(posedge clk_sys) begin

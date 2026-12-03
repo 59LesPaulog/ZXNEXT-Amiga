@@ -693,7 +693,7 @@ void cd32_poll(void)
 		if (level == MEDIA_PRESENT && !swap) spin_up(now);
 	}
 
-	if (save_load_pending) {
+	if (save_load_pending && !scratch_names) {
 		save_load_pending = 0;
 		nvr_load(save_path);
 	}
@@ -743,7 +743,7 @@ void cd32_poll(void)
 	// save memory: write it out a few seconds after the game last changed it
 	// (the dirty flag stays set until the memory is read out by nvr_save)
 	if ((st & ST_NVR) && !save_dirty) { save_dirty = 1; save_dirty_since = now; }
-	if (save_dirty && after(now, save_dirty_since + 3000000) && cd_data_lba_base < 0 && cd_cdda_lba_next < 0) {
+	if (save_dirty && !scratch_names && after(now, save_dirty_since + 3000000) && cd_data_lba_base < 0 && cd_cdda_lba_next < 0) {
 		if (!save_path[0] || save_load_failed || nvr_save()) save_dirty = 0;
 		else save_dirty_since = now;
 	}

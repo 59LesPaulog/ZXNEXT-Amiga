@@ -1,17 +1,30 @@
 # AmigaNext: Amiga cores for the ZX Spectrum Next KS3
 
 AmigaNext turns a ZX Spectrum Next KS3 (board Issue 5) into a Commodore Amiga.
-It is a port of MiSTer's Minimig core, by Mike Cottrell. This is version 0.12.7.
+It is a port of MiSTer's Minimig core, by Mike Cottrell. This is version 0.12.15.
 
 There are two cores; install both, side by side.
 
 ## Download
 
-Get **`NEXTAmiga_0.12.7.zip`** from the [Releases page](https://github.com/RetroPortLab/ZXNEXT-Amiga/releases).
+Get the newest **`NEXTAmiga`** zip from the [Releases page](https://github.com/RetroPortLab/ZXNEXT-Amiga/releases)
+(the source here is 0.12.15; a release zip may be a version or two behind it).
 It holds two ready-built core folders, `Amiga` and `Amiga AGA`. Copy both into
 `/machines/` on the Next's SD card, add your Kickstarts and disks to `/amiga/`
 (below), and start them from the cores screen. You only need Vivado if you want
 to build the cores yourself.
+
+**New in 0.12.15** (0.12.8 to 0.12.15):
+
+- **SD cards:** fussy cards are handled. Reads are retried and checked (CRC), and a
+  card that keeps failing is restarted at a slower clock (14, then 7, then 3.5 MHz).
+- **Pads:** wireless Mega Drive receivers such as the 8BitDo M30 2.4G work. **Start + Z**
+  on a 6-button pad opens and closes the menu, and the pad or a joystick drives it.
+- **Menu:** changes that restart the Amiga wait for **Apply changes and reset**, and
+  long file names scroll on the selected line.
+- **HDMI:** a new line length is only taken when two lines in a row agree, so the
+  picture and sound can no longer be lost after a mode change.
+- **Cores screen:** the version shows after the core's name.
 
 **New in 0.12.7:** the VGA connector follows the Next's own display setting
 (VGA, or RGB for SCART), the menu shows on 15 kHz RGB, the SCART picture is no
@@ -100,18 +113,33 @@ ends with **0 Critical Warnings** and `AmigaNext: wrote ... (A500 core)` or
 An Issue 5 board loads extra cores from files named `core3.bit`.
 
 1. Copy `amiganext.bit` to `/machines/Amiga/core3.bit`, and `amiganext_aga.bit` to `/machines/Amiga AGA/core3.bit`.
-2. Copy the `core.cfg` and `core.nxi` from `sdcard/machines/amiga/` and `sdcard/machines/amigaaga/` into those folders. `core.cfg` names the core and gives the maker, year and author; `core.nxi` is its picture. The "Select Core" screen of the 26.11 firmware shows both; older firmware shows only the name.
+2. Copy the `core.cfg` and `core.nxi` from `sdcard/machines/amiga/` and `sdcard/machines/amigaaga/` into those folders. `core.cfg` names the core and gives the maker, year and author; `core.nxi` is its picture. The "Select Core" screen of the 26.11 firmware shows both; older firmware shows only the name. Each build writes the version onto the end of the name in `core.cfg` (for example "Amiga A500 0.12.15"), so copy `core.cfg` again with each new `core3.bit`.
 3. Copy your Kickstarts and disks into `/amiga/`.
 4. Hold **C** while doing a hard reset, choose the core, and flash it. When updating, choose **Update** (or **Update and start**): the Next runs the copy in its flash, so a new `core3.bit` does nothing until it is flashed.
 5. Start it from the same screen, or from NextZXOS with `.CORE`.
 
-The menu's title bar shows the version (**AmigaNext 0.12.7**) on the left and the
+The menu's title bar shows the version (**AmigaNext 0.12.15**) on the left and the
 core on the right (**A500**, **AGA** or **CD32**). To return to NextZXOS, hold the Next's **Reset** button for 2 seconds.
 
 ## The menu
 
 Open it with the Next's **Drive** button, **Extend + Enter** on the Next
 keyboard, or **F12** on a PS/2 keyboard. Cursor keys and Enter to choose, Esc to go back or close.
+
+With a 6-button Mega Drive pad, **Start + Z** opens and closes the menu. The D-pad
+moves (hold to repeat), **B** chooses and **C** goes back, the same as the other Next cores.
+A 2-button joystick works too: fire 1 chooses, fire 2 goes back. The Amiga sees nothing
+from the pads while the menu is open, nor afterwards until every button is released.
+
+**Apply.** Machine, Kickstart, Chipset, memory, CPU and the hard disks (DH0, DH1) restart
+the Amiga, so they are not acted on one at a time. Change as many as you like, then choose
+**Apply changes and reset** (the Reset line changes to this while something is
+waiting). Leaving the menu another way drops the changes. Floppy disks, the CD, Video and
+Controls still take effect at once.
+
+**Long names.** A file name too long for its line scrolls while that line is selected,
+in the file lists and on the main menu.
+
 The selected line has an orange bar; values that can be changed show arrows,
 and Left/Right change them. The bar at the bottom says which keys do what on
 the selected line, and turns red for a problem (no SD card, no Kickstart).
@@ -136,7 +164,7 @@ the selected line, and turns red for a problem (no SD card, no Kickstart).
 | CPU | AGA core: 68000, 68010, 68020, 68020 turbo |
 | Video | Scanlines, HDMI width and position, VGA mode, status boxes |
 | Controls and audio | Joystick port swap, HDMI audio, buttons as keys |
-| Reset Amiga / Exit menu | |
+| Reset Amiga / Exit menu | With changes waiting these read **Apply changes and reset** and **Exit without applying** |
 
 To eject a floppy, CD or hard disk, press Delete on its line, or press Enter on it and choose **Eject** at the top of the file list (handy from a joypad). File lists show the folder you are in and a scroll bar; type a letter to jump to it. For a CD32 game that asks for another disc, choose the next disc's `.cue` the same way; the game sees the disc being swapped. Settings save themselves.
 
@@ -263,7 +291,10 @@ buffer, so there is no 720p or 1080p scaling (which also keeps the delay to a fe
 keyboard/mouse splitter cable. It's found at start-up and when plugged in
 later, and works as the Amiga mouse in port 1.
 
-**Joysticks.** Atari-style 1- and 2-button joysticks and Mega Drive pads work.
+**Joysticks.** Atari-style 1- and 2-button joysticks and Mega Drive pads work,
+including wireless Mega Drive receivers such as the 8BitDo M30 2.4G. Both ports are always
+scanned as Mega Drive pads (joystick pin 7 is the pad select line), and a 6-button pad's
+extra buttons reach the Amiga in every mode.
 
 - Next port 2 is the Amiga's joystick port (port 2). Next port 1 is the mouse port (port 1).
 - Nearly every game reads the joystick port only, so plug your stick into Next port 2.
@@ -308,6 +339,8 @@ are on until the menu software starts, then follow the **Status boxes** video op
 | "Put kick.rom in /amiga/" | Copy a Kickstart to `/amiga/`, or pick one on the **Kick** line |
 | Floppy doesn't boot | Check the name ends in `.adf` and the menu shows it on DF0 |
 | Joystick does nothing | Use Next port 2, or swap ports on the Options page |
+| Files won't load, or the card isn't found | The core retries and slows a card that fails by itself; if one still won't work, try another card and report the make |
+| A menu change did nothing | Machine, Kickstart, chipset, memory, CPU and hard disk changes wait for **Apply changes and reset** |
 | CD32 stays on the animation | Check the extended ROM is there (`cd32_ext.rom`) and the CD: line shows a `.cue` |
 | Build stops at "couldn't read file" | Type `cd C:/amiganext/vivado` first in the Tcl Shell |
 

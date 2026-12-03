@@ -23,6 +23,7 @@ static const uint8_t style_solid[ST_COUNT] = { 1,    1,    1,    1,    1,    1  
 static uint8_t osdbuf[OSD_LINES * 256];
 static uint8_t line_style[OSD_LINES];
 static uint32_t dirty;
+static uint32_t ruled;          // lines with a rule along the bottom (osd_rule)
 static int styles_dirty = 1;
 static int visible;
 
@@ -31,6 +32,7 @@ void osd_clear(void)
 	memset(osdbuf, 0, sizeof(osdbuf));
 	for (int i = 0; i < OSD_LINES; i++) osd_style(i, ST_BODY);
 	dirty = 0xFFFF;
+	ruled = 0;
 }
 
 void osd_style(int line, int style)
@@ -61,6 +63,7 @@ void osd_print(int line, const char *s, int invert)
 {
 	if (line < 0 || line >= OSD_LINES) return;
 	memset(osdbuf + line * 256, 0, 256);
+	ruled &= ~(1u << line);
 	put(line, 0, s);
 	if (invert) osd_style(line, ST_SEL);
 	else if (line_style[line] == ST_SEL) osd_style(line, ST_BODY);
@@ -71,6 +74,7 @@ void osd_rule(int line)
 	if (line < 0 || line >= OSD_LINES) return;
 	uint8_t *p = osdbuf + line * 256;
 	for (int i = 4; i < 252; i++) p[i] |= 0x80;
+	ruled |= 1u << line;
 	dirty |= 1u << line;
 }
 
@@ -80,6 +84,7 @@ void osd_item(int line, const char *icon, const char *label, const char *value, 
 {
 	if (line < 0 || line >= OSD_LINES) return;
 	memset(osdbuf + line * 256, 0, 256);
+	ruled &= ~(1u << line);
 	if (icon) put(line, 1, icon);
 	int lc = label ? strlen(label) : 0;
 	if (label) put(line, 3, label);
@@ -94,6 +99,23 @@ void osd_item(int line, const char *icon, const char *label, const char *value, 
 	memcpy(buf, value, vl); buf[vl] = 0;
 	put(line, col, buf);
 	if (sel && arrows) { put(line, col - 1, IC_LARROW); put(line, 31, IC_RARROW); }
+}
+
+// rewrite `width` character cells of a line from column `col` with the start
+// of s (scrolling text); the rest of the line, and its rule, stay
+void osd_field(int line, int col, int width, const char *s)
+{
+	char buf[OSD_COLS + 1];
+	int n = 0;
+	if (line < 0 || line >= OSD_LINES || col < 0 || col >= OSD_COLS) return;
+	if (width > OSD_COLS - col) width = OSD_COLS - col;
+	while (n < width && s[n]) { buf[n] = s[n]; n++; }
+	buf[n] = 0;
+	uint8_t *p = osdbuf + line * 256;
+	memset(p + col * 8, 0, width * 8);
+	put(line, col, buf);
+	if (ruled & (1u << line))
+		for (int i = col * 8; i < (col + width) * 8; i++) if (i >= 4 && i < 252) p[i] |= 0x80;
 }
 
 // a scroll bar in the last column

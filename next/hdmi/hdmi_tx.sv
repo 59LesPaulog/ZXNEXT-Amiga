@@ -39,6 +39,7 @@ module hdmi_tx
 logic [10:0] cx = 0, since_rise = 0, line_len = 11'd908, act_w = 11'd754, de_cnt = 0;
 logic [9:0]  cy = 0, act_h = 10'd574, frame_h = 10'd625, act_lines = 0;
 logic        de_d = 0, cur_has_de = 0, prev_has_de = 0, lens_valid = 0;
+logic [10:0] last_rise = 0;
 
 wire de_rise  = de & ~de_d;
 wire line_end = (cx == line_len - 1'd1);
@@ -70,9 +71,16 @@ always_ff @(posedge clk) begin
 		// shorter than line_len), that line is the previous one
 		logic had_prev;
 		had_prev = cur_has_de | prev_has_de;
-		if (had_prev && since_rise > 11'd400 && since_rise < 11'd1500) begin
+		// the line length: the time from one line's start to the next, when
+		// two in a row agree (to a clock or two: picture lines may differ by
+		// one).  Not tied to the line counter below, which itself runs on
+		// line_len: a wrong value left from a mode change (less than half a
+		// line) used to stay for good, with the data islands misplaced.
+		if (since_rise > 11'd400 && since_rise < 11'd2000 &&
+		    since_rise + 11'd2 >= last_rise && last_rise + 11'd2 >= since_rise) begin
 			line_len <= since_rise; lens_valid <= 1;
 		end
+		last_rise <= since_rise;
 		if (!had_prev) begin
 			// first active line of the frame
 			if (cy > 10'd200 && cy < 10'd1000) frame_h <= cy;

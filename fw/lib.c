@@ -80,6 +80,7 @@ void strlcat_(char *d, const char *s, size_t n)
 }
 
 uint8_t scratch[4096];
+uint8_t scratch_names;           // 1 while the menu's file list keeps its names in scratch
 
 void delay_ms(uint32_t ms)
 {
@@ -154,4 +155,13 @@ void snprintf_(char *dst, size_t n, const char *fmt, ...)
 	vformat(buf_put, &b, fmt, ap);
 	va_end(ap);
 	if (n) *b.p = 0;
+}
+
+// 64-bit left shift for code built with -Oz (the compiler calls this there)
+uint64_t __ashldi3(uint64_t a, int b)
+{
+	uint32_t lo = (uint32_t)a, hi = (uint32_t)(a >> 32);
+	if (b & 32) { hi = lo << (b & 31); lo = 0; }
+	else if (b) { hi = (hi << b) | (lo >> (32 - b)); lo <<= b; }
+	return ((uint64_t)hi << 32) | lo;
 }

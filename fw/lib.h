@@ -26,6 +26,7 @@ static inline int toupper(int c) { return (c >= 'a' && c <= 'z') ? c - 32 : c; }
 // the Amiga Forever key while a Kickstart loads, a .cue file being parsed,
 // the CD32 save memory being loaded or written
 extern uint8_t scratch[4096];
+extern uint8_t scratch_names;    // the menu's file names are in scratch: leave it alone
 
 void printf_(const char *fmt, ...);
 void snprintf_(char *dst, size_t n, const char *fmt, ...);
